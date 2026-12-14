@@ -4,7 +4,7 @@
    того же, на котором работают панели сотрудников. Второй копии логики
    обновления токена или формата ошибок здесь нет намеренно. */
 
-import { html, render, useCallback, useEffect, useRef, useState } from "preact";
+import { html, render, useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact";
 
 export { html, render, useCallback, useEffect, useRef, useState };
 
@@ -427,7 +427,8 @@ export function Sheet({ title, onClose, guard, actions, children, tall }) {
     setTimeout(onClose, reduceMotion() ? 0 : SHEET_MS);
   }
 
-  useEffect(() => {
+  // Escape and Android Back must work from the first visible frame.
+  useLayoutEffect(() => {
     const previousFocus = document.activeElement;
     const currentPanel = panel.current;
     sheetStack.push(currentPanel);
@@ -441,8 +442,11 @@ export function Sheet({ title, onClose, guard, actions, children, tall }) {
     syncSheetAccess();
     const focusable = () => [...currentPanel.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]')]
       .filter((el) => !el.inert && el.getClientRects().length);
-    const t = requestAnimationFrame(() => setPhase("open"));
-    const focusFrame = requestAnimationFrame(() => (focusable()[0] || currentPanel).focus());
+    const t = requestAnimationFrame(() => {
+      if (phaseRef.current !== "in") return;
+      setPhase("open");
+      if (sheetStack.at(-1) === currentPanel) (focusable()[0] || currentPanel).focus();
+    });
     const onKey = (e) => {
       if (sheetStack[sheetStack.length - 1] !== currentPanel || document.querySelector(".modal-backdrop")) return;
       if (e.key === "Escape") { e.preventDefault(); close(); }
@@ -463,10 +467,11 @@ export function Sheet({ title, onClose, guard, actions, children, tall }) {
     document.body.classList.add("sheet-open");
     return () => {
       cancelAnimationFrame(t);
-      cancelAnimationFrame(focusFrame);
       sheetStack.splice(sheetStack.indexOf(currentPanel), 1);
       syncSheetAccess();
-      if (previousFocus && previousFocus.isConnected && !previousFocus.inert) previousFocus.focus();
+      const top = sheetStack.at(-1);
+      if (top && !top.contains(previousFocus)) top.focus();
+      else if (previousFocus?.isConnected && !previousFocus.closest("[inert]")) previousFocus.focus();
       document.removeEventListener("keydown", onKey);
       openSheets -= 1;
       if (!openSheets) document.body.classList.remove("sheet-open");

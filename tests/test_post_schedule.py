@@ -190,16 +190,25 @@ def test_master_manual_long_booking(schedule, master_user, client_user, free_slo
     assert row.end_at - row.start_at == timedelta(hours=4)
 
 
-def test_single_price_can_be_lowered_without_hidden_material_error(schedule, auth, master_user):
+def test_lowering_single_price_requires_explicit_material_change(schedule, auth, master_user):
     _, service = schedule
     Service.objects.filter(pk=service.pk).update(price=100, material_price=90)
     response = auth(master_user).patch(f"/api/v1/master/services/{service.pk}/", {
         "price": "50.15",
     }, format="json")
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "material_above_price"
+    assert "90.00" in response.json()["error"]["message"]
+    service.refresh_from_db()
+    assert (service.price, service.material_price) == (Decimal("100"), Decimal("90"))
+    response = auth(master_user).patch(f"/api/v1/master/services/{service.pk}/", {
+        "price": "50.15", "material_price": "50.15",
+    }, format="json")
     assert response.status_code == 200
     service.refresh_from_db()
     assert service.price == Decimal("50.15")
-    assert service.material_price <= service.price
+    assert service.material_price == Decimal("50.15")
+    assert service.work_price == Decimal("0.00")
 
 
 def test_schedule_rejects_foreign_point_and_bad_reservations(schedule, master_user, auth,
@@ -212,6 +221,12 @@ def test_schedule_rejects_foreign_point_and_bad_reservations(schedule, master_us
         "service_point": str(second_point.pk), "date": "2026-12-01",
     })
     assert response.status_code == 403
+    assert client.get("/api/v1/master/schedule/", {
+        "service_point": "not-a-uuid", "date": "2026-12-01",
+    }).status_code == 404
+    assert client.get("/api/v1/master/schedule/", {
+        "service_point": str(schedule[0].pk), "date": "2026-12-01", "days": "²",
+    }).status_code == 400
     start = free_slot.start_at
     response = client.post("/api/v1/master/schedule/", {
         "service_point": str(schedule[0].pk), "post_number": 2,

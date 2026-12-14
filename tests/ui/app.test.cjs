@@ -24,6 +24,7 @@ test("mobile layouts, garage and booking flow", { skip: !base, timeout: 90000 },
         page.on("pageerror", e => errors.push(e.message));
         await page.addInitScript(() => { localStorage.setItem("client.access", "ui-test"); localStorage.setItem("client.refresh", "ui-test"); });
         let draft = null;
+        let failedSlotRequest = false;
         let showBooking = false;
         await page.route("**/api/v1/**", async route => {
           const req = route.request();
@@ -37,7 +38,13 @@ test("mobile layouts, garage and booking flow", { skip: !base, timeout: 90000 },
           else if (p === "/service-points/") data = [point];
           else if (p.endsWith("/categories/")) data = [category];
           else if (p.endsWith("/services/")) data = [service];
-          else if (p.endsWith("/slots/")) data = { available_days: [day], slots: [slot] };
+          else if (p.endsWith("/slots/")) {
+            if (!failedSlotRequest && url.searchParams.has("date")) {
+              failedSlotRequest = true;
+              return route.fulfill({ status: 503, json: { error: { message: "Расписание недоступно" } } });
+            }
+            data = { available_days: [day], slots: [slot] };
+          }
           else if (p === "/assistant/") data = { available: false };
           else if (p === "/bookings/") data = { results: showBooking && url.searchParams.get("scope") === "upcoming" ? [{
             id: "b1", code: "AB1234", status: "pending", start_at: slot.start_at,
@@ -73,6 +80,9 @@ test("mobile layouts, garage and booking flow", { skip: !base, timeout: 90000 },
         await page.getByRole("button", { name: /Обслуживание/ }).last().click();
         await page.screenshot({ path: `test-results/service-${width}.png` });
         await page.getByRole("button", { name: /Проверка автомобиля/ }).click();
+        await page.getByRole("button", { name: "Повторить", exact: true }).waitFor();
+        assert.doesNotMatch(await page.locator(".wizard").innerText(), /всё занято/);
+        await page.getByRole("button", { name: "Повторить", exact: true }).click();
         await page.getByRole("button", { name: "12:30", exact: true }).click();
         await page.screenshot({ path: `test-results/time-${width}.png` });
         await page.getByRole("button", { name: /Проверить запись/ }).click();

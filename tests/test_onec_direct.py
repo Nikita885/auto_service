@@ -203,6 +203,53 @@ def test_lost_reply_recovers_receipt_without_duplicate_or_false_cancel(direct, b
     assert BookingSync.objects.get(booking=booking).exported_version == booking.updated_at
 
 
+@pytest.mark.parametrize("crash", [False, True])
+def test_cancel_after_uncertain_first_send_recovers_before_writing(
+    direct, booking, master_user, crash,
+):
+    original = direct.post
+
+    def interrupted(path, data):
+        response = original(path, data)
+        if path == "/bookings":
+            raise RuntimeError("worker stopped") if crash else DirectError("timeout")
+        return response
+
+    direct.post = interrupted
+    if crash:
+        with pytest.raises(RuntimeError):
+            run(direct)
+    else:
+        assert run(direct)["errors"] == 1
+    booking_service.cancel_by_master(master_user, booking.pk, reason="Отмена")
+    direct.post = original
+    assert run(direct)["sent"] == 1
+    writes = [data for path, data in direct.calls if path == "/bookings"]
+    assert [data["booking"]["status"] for data in writes] == ["pending", "cancelled_by_master"]
+    assert writes[1]["expected_request_version"] == "v2"
+    assert len(direct.rows) == 1
+    assert run(direct)["sent"] == 0
+
+
+def test_cancel_after_unsuccessful_send_never_creates_cancelled_request(
+    direct, booking, master_user,
+):
+    direct.reject_ids.add(str(booking.pk))
+    run(direct)
+    booking_service.cancel_by_master(master_user, booking.pk, reason="Отмена")
+    direct.reject_ids.clear()
+    assert run(direct)["sent"] == 0
+    assert not direct.rows
+
+
+def test_queue_change_cannot_skip_state_read(direct, booking, monkeypatch):
+    from apps.onec.services import direct as transport
+
+    monkeypatch.setattr(transport, "_pending", Mock(side_effect=[[], [booking]]))
+    assert run(direct)["sent"] == 0
+    assert direct.calls == []
+
+
 def test_operator_change_after_lost_reply_is_not_masked(direct, booking):
     direct.lose_reply = True
     run(direct)
@@ -562,3 +609,25 @@ def test_http_reply_size_is_bounded(direct):
     client.opener.open.return_value.__exit__ = Mock(return_value=False)
     with pytest.raises(DirectError, match="большой"):
         client.post("/states", {"ids": []})
+
+
+@pytest.mark.parametrize("error,expected", [
+    (TimeoutError("private"), "время ожидания"),
+    (ConnectionError("private"), "Ошибка связи"),
+    (None, "Некорректный JSON"),
+    (HTTPError("private", 500, "private", {},
+               BytesIO(b'{"error":"onec_write_failed","detail":"private"}')), "onec_write_failed"),
+])
+def test_transport_distinguishes_failures_without_raw_data(direct, error, expected):
+    from unittest.mock import MagicMock
+
+    client = Client()
+    client.opener = MagicMock()
+    client.opener.open.side_effect = error
+    client.opener.open.return_value.__enter__.return_value.read.return_value = b"private"
+    with pytest.raises(DirectError) as caught:
+        client.post("/states", {})
+    trace = client.opener.open.call_args.args[0].get_header("X-exchange-trace")
+    assert trace and trace in str(caught.value)
+    assert expected in str(caught.value) and "/states" in str(caught.value)
+    assert "private" not in str(caught.value)

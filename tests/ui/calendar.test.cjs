@@ -114,6 +114,13 @@ test('calendar selection, confirmation, reservations, paused repairs and hours',
       assert.equal(writes.find(x=>x.body.booking==='working').body.end_at,'2026-12-01T07:15:00.000Z');
       if(width>850){
       const lane=page.locator('.cal-day[data-post="2"][data-day="2026-12-01"]');
+      const first=lane.locator('[data-minute="600"]');
+      await first.focus();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Shift+ArrowDown');
+      assert.match(await page.locator('#cal-selection').innerText(),/10:00–10:30/);
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.evaluate(()=>document.activeElement.dataset.minute),'630');
       await lane.locator('[data-minute="645"]').scrollIntoViewIfNeeded();
       await lane.locator('[data-minute="600"]').scrollIntoViewIfNeeded();
       const start=await lane.locator('[data-minute="600"]').boundingBox();

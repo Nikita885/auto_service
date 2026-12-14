@@ -266,3 +266,16 @@ def test_invite_page_tells_each_phone_its_way(client, stores):
     assert "Откройте эту ссылку на телефоне" in desktop
     # Прежнего экрана «Приглашайте друзей» в приложении больше нет.
     assert "Приглашайте друзей" not in iphone + android + desktop
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("agent", [DESKTOP, ANDROID])
+def test_booking_opens_browser_without_play_store(client, settings, point, agent):
+    settings.COMPANY = {**settings.COMPANY, "GOOGLE_PLAY_URL": "", "PHONE": "+70000000001"}
+    point.phone = "+70000000002"
+    point.save(update_fields=["phone"])
+    html = client.get("/", HTTP_USER_AGENT=agent).content.decode()
+    assert 'href="/app/">Записаться в приложении' in html
+    assert 'class="address-phone" href="tel:+70000000002"' in html
+    assert "без очереди" not in html
+    for url in ["/privacy/", "/delete-account/"]:
+        assert 'href="tel:+70000000001"' in client.get(url).content.decode()

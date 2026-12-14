@@ -23,6 +23,13 @@ const STATUS = {
   no_show: ["is-off", "Не приехали"],
 };
 
+function visitStatus(booking) {
+  if (booking.status === "pending" && booking.confirmation_required) {
+    return ["is-wait", "Ожидает звонка мастера"];
+  }
+  return STATUS[booking.status] || ["", booking.status_display];
+}
+
 const rows = (data) => (data ? data.results || data : []);
 const svg = (name, size) => ({ __html: window.App.icon(name, size || 20) });
 const points = (n) => fmt.number(n) + " " + fmt.plural(Math.floor(Number(n)), "балл", "балла", "баллов");
@@ -205,14 +212,14 @@ function dayAndTime(iso, zone) {
     звонок, перенос; отмена спрятана в «Ещё», случайно её не нажать. */
 function Ticket({ booking, onMove, onMore }) {
   const point = booking.service_point;
-  const [cls, label] = STATUS[booking.status] || ["", booking.status_display];
+  const [cls, label] = visitStatus(booking);
   const soon = daysUntil(booking.start_at, point.timezone);
   const when = dayAndTime(booking.start_at, point.timezone);
   return html`<article class="ticket">
     <div class="ticket-main">
       <div class="ticket-head">
         <span class="kicker">${soon || "Ближайшая запись"}</span>
-        <span class=${"status " + cls}>${booking.confirmation_required ? "Ожидает звонка мастера" : label}</span>
+        <span class=${"status " + cls}>${label}</span>
       </div>
       <div class="ticket-when">
         <span class="ticket-day">${when.day}</span>
@@ -267,7 +274,7 @@ function BonusStrip({ data }) {
 
 /** Строка списка: остальные предстоящие и история. Касание — подробности. */
 function BookingRow({ booking, onOpen }) {
-  const [cls, label] = STATUS[booking.status] || ["", booking.status_display];
+  const [cls, label] = visitStatus(booking);
   const zone = booking.service_point && booking.service_point.timezone;
   return html`<button class="list-row" type="button" onClick=${() => onOpen(booking)}>
     <span class="list-body">
@@ -281,7 +288,7 @@ function BookingRow({ booking, onOpen }) {
 
 /** Подробности записи из истории — окном снизу. */
 function BookingSheet({ booking, onClose }) {
-  const [cls, label] = STATUS[booking.status] || ["", booking.status_display];
+  const [cls, label] = visitStatus(booking);
   const point = booking.service_point;
   const withPoints = Number(booking.points_spent) > 0;
   return html`<${Sheet} title=${visitTime(booking.start_at, point.timezone)} onClose=${onClose}>

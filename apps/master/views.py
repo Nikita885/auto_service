@@ -835,6 +835,7 @@ class MasterOilViewSet(viewsets.ViewSet):
 
     @extend_schema(
         request=MasterOilSerializer,
+        parameters=[OpenApiParameter("id", OpenApiTypes.UUID, OpenApiParameter.PATH)],
         responses={200: MasterOilSerializer},
         summary="Изменить масло",
         description="Цена, стоимость работ, «в продаже» и т. п. Уже созданные записи "
@@ -850,6 +851,7 @@ class MasterOilViewSet(viewsets.ViewSet):
 
     @extend_schema(
         request=OilStockRowSerializer,
+        parameters=[OpenApiParameter("id", OpenApiTypes.UUID, OpenApiParameter.PATH)],
         responses={200: OilStockRowSerializer},
         summary="Остаток на точке",
         description="Абсолютное число канистр после пересчёта или прихода.",

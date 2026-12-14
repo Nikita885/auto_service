@@ -382,15 +382,15 @@ class MasterServiceSerializer(serializers.Serializer):
     onec_deleted = serializers.SerializerMethodField()
     client_visible = serializers.SerializerMethodField()
 
-    def get_onec_managed(self, obj):
+    def get_onec_managed(self, obj) -> bool:
         return bool(obj.onec_source_id)
 
-    def get_onec_deleted(self, obj):
+    def get_onec_deleted(self, obj) -> bool:
         source = obj.onec_source
         return bool(source and (source.deleted or source.is_group or source.suppressed
                                 or not source.available))
 
-    def get_client_visible(self, obj):
+    def get_client_visible(self, obj) -> bool:
         if obj.category.service_point.split_posts and (
             not obj.online_bookable or not obj.duration_minutes
         ):

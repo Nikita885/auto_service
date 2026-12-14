@@ -1866,6 +1866,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/MasterBooking'
           description: ''
+  /api/v1/master/bookings/{id}/order-composition/:
+    get:
+      operationId: master_bookings_order_composition_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this запись.
+        required: true
+      tags:
+      - Мастер
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterBooking'
+          description: ''
   /api/v1/master/bookings/{id}/points/:
     get:
       operationId: master_bookings_points_retrieve
@@ -2158,6 +2180,110 @@ paths:
               schema:
                 $ref: '#/components/schemas/Call'
           description: ''
+  /api/v1/master/finance/:
+    get:
+      operationId: master_finance_retrieve
+      description: Только администратор. Местные даты включительно. employee — UUID
+        или unassigned. Неизвестные суммы в totals и breakdown имеют значение null.
+      summary: Движения продаж 1С по точке и исполнителю
+      parameters:
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: days
+        schema:
+          enum:
+          - 7
+          - 30
+          - 90
+          type: integer
+          default: 30
+        description: |-
+          * `7` - 7
+          * `30` - 30
+          * `90` - 90
+      - in: query
+        name: employee
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 36
+      - in: query
+        name: service_point
+        schema:
+          type: string
+          format: uuid
+      tags:
+      - master
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/master/finance/xlsx/:
+    get:
+      operationId: master_finance_xlsx_retrieve
+      summary: Финансовый отчёт 1С в Excel
+      parameters:
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: days
+        schema:
+          enum:
+          - 7
+          - 30
+          - 90
+          type: integer
+          default: 30
+        description: |-
+          * `7` - 7
+          * `30` - 30
+          * `90` - 90
+      - in: query
+        name: employee
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 36
+      - in: query
+        name: service_point
+        schema:
+          type: string
+          format: uuid
+      tags:
+      - master
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+          description: ''
   /api/v1/master/live-drafts/:
     get:
       operationId: master_live_drafts_list
@@ -2279,6 +2405,7 @@ paths:
         name: id
         schema:
           type: string
+          format: uuid
         required: true
       tags:
       - Мастер
@@ -2313,6 +2440,7 @@ paths:
         name: id
         schema:
           type: string
+          format: uuid
         required: true
       tags:
       - Мастер
@@ -2338,6 +2466,92 @@ paths:
               schema:
                 $ref: '#/components/schemas/OilStockRow'
           description: ''
+  /api/v1/master/schedule/:
+    get:
+      operationId: master_schedule_retrieve
+      summary: Смена или неделя по постам
+      parameters:
+      - in: query
+        name: date
+        schema:
+          type: string
+          format: date
+        required: true
+      - in: query
+        name: days
+        schema:
+          type: integer
+          enum:
+          - 1
+          - 7
+      - in: query
+        name: service_point
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - master
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    post:
+      operationId: master_schedule_create
+      description: Для звонка или освобождения передайте booking и confirm_call=true
+        или release=true. Для планирования — booking, post_number, start_at, end_at
+        и expected_version. Для резерва — service_point, post_number, start_at, end_at
+        и необязательную причину reason.
+      summary: Резерв, перенос, подтверждение звонка или освобождение поста
+      tags:
+      - master
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: {}
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: {}
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterBooking'
+          description: ''
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    delete:
+      operationId: master_schedule_destroy
+      description: В теле — UUID service_point и reservation.
+      summary: Снять резерв поста
+      tags:
+      - master
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/v1/master/service-categories/:
     get:
       operationId: master_service_categories_list
@@ -2603,6 +2817,56 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Slot'
+          description: ''
+  /api/v1/master/workshop-settings/:
+    get:
+      operationId: master_workshop_settings_retrieve
+      summary: Часы, перерыв и цвета диспетчерской
+      parameters:
+      - in: query
+        name: service_point
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - master
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    post:
+      operationId: master_workshop_settings_create
+      summary: Изменить настройки точки с проверкой версии
+      tags:
+      - master
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HoursRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/HoursRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/HoursRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
           description: ''
   /api/v1/onec/bookings/{booking_id}/resend/:
     post:
@@ -3069,6 +3333,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/ServicePoint'
           description: ''
+  /api/v1/service-points/{id}/booking-services/:
+    get:
+      operationId: service_points_booking_services_list
+      description: 'Адреса сервиса. Открыты без авторизации: их видно ещё до входа.'
+      summary: Услуги приложения
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this точка обслуживания.
+        required: true
+      tags:
+      - Каталог
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BookingService'
+          description: ''
   /api/v1/service-points/{point_id}/categories/:
     get:
       operationId: service_points_categories_list
@@ -3492,6 +3783,18 @@ components:
           type: string
           format: date-time
           title: Окончание
+        visit_kind:
+          type: string
+          title: Тип приёма
+          maxLength: 16
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Подтверждено клиентом
+        confirmation_required:
+          type: boolean
+          readOnly: true
         car:
           allOf:
           - $ref: '#/components/schemas/CarShort'
@@ -3558,6 +3861,7 @@ components:
       - can_reschedule
       - car
       - category_kind
+      - confirmation_required
       - created_at
       - end_at
       - final_price
@@ -3634,6 +3938,18 @@ components:
           type: string
           format: date-time
           title: Окончание
+        visit_kind:
+          type: string
+          title: Тип приёма
+          maxLength: 16
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Подтверждено клиентом
+        confirmation_required:
+          type: boolean
+          readOnly: true
         car:
           allOf:
           - $ref: '#/components/schemas/CarShort'
@@ -3709,6 +4025,7 @@ components:
       - can_reschedule
       - car
       - category_kind
+      - confirmation_required
       - created_at
       - end_at
       - final_price
@@ -3926,6 +4243,34 @@ components:
       - limit
       - max_discount_percent
       - max_spend
+    BookingService:
+      type: object
+      description: |-
+        Услуга глазами клиента — без цен и без остатка.
+
+        Цен клиенту не показываем нигде (решение заказчика), и убраны они из
+        ответа, а не только из вёрстки: спрятанное в интерфейсе, но лежащее в
+        JSON — та же публикация. Остаток — внутренняя кухня: сколько канистр
+        на полке, клиента не касается.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          title: Название
+          maxLength: 160
+        description:
+          type: string
+          title: Описание
+        featured:
+          type: boolean
+          readOnly: true
+      required:
+      - featured
+      - id
+      - name
     BookingStatusEnum:
       enum:
       - pending
@@ -3975,6 +4320,20 @@ components:
       - created_at
       - id
       - to_status
+    CalendarStepMinutesEnum:
+      enum:
+      - 5
+      - 10
+      - 15
+      - 30
+      - 60
+      type: integer
+      description: |-
+        * `5` - 5
+        * `10` - 10
+        * `15` - 15
+        * `30` - 30
+        * `60` - 60
     Call:
       type: object
       description: 'Звонок в журнале: зачем, чем кончилось, кто и когда.'
@@ -4271,7 +4630,7 @@ components:
         name:
           type: string
           title: Марка
-          maxLength: 64
+          maxLength: 100
       required:
       - id
       - name
@@ -4285,7 +4644,7 @@ components:
         name:
           type: string
           title: Модель
-          maxLength: 64
+          maxLength: 100
         make_name:
           type: string
           readOnly: true
@@ -4377,6 +4736,10 @@ components:
           allOf:
           - $ref: '#/components/schemas/OrderStateRequest'
           nullable: true
+        orders:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderStateRequest'
       required:
       - id
     ChangesRequest:
@@ -4605,6 +4968,85 @@ components:
         * `expired` - Истекло время
         * `cancelled` - Отменена клиентом
         * `restarted` - Начата заново
+    CompositionLineKindEnum:
+      enum:
+      - work
+      - stock
+      - material
+      - customer_material
+      type: string
+      description: |-
+        * `work` - work
+        * `stock` - stock
+        * `material` - material
+        * `customer_material` - customer_material
+    CompositionLineRequest:
+      type: object
+      properties:
+        line_id:
+          type: string
+          minLength: 1
+          maxLength: 80
+        kind:
+          $ref: '#/components/schemas/CompositionLineKindEnum'
+        work_id:
+          type: string
+          maxLength: 80
+        ref:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+          maxLength: 255
+        unit:
+          type: string
+          maxLength: 100
+        quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,6})?$
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+          nullable: true
+        discount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+          nullable: true
+        total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+          nullable: true
+        base_before_discount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+        base_after_discount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+        material_total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+        performers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PerformerRequest'
+      required:
+      - discount
+      - kind
+      - line_id
+      - name
+      - price
+      - quantity
+      - ref
+      - total
+      - unit
     ConfirmDraftRequest:
       type: object
       properties:
@@ -4812,6 +5254,52 @@ components:
       required:
       - role
       - text
+    HoursRequest:
+      type: object
+      properties:
+        service_point:
+          type: string
+          format: uuid
+        expected_version:
+          type: string
+          format: date-time
+        opens_at:
+          type: string
+          format: time
+        closes_at:
+          type: string
+          format: time
+        workdays:
+          type: array
+          items:
+            type: integer
+            maximum: 6
+            minimum: 0
+          maxItems: 7
+          minItems: 1
+        calendar_step_minutes:
+          $ref: '#/components/schemas/CalendarStepMinutesEnum'
+        break_start:
+          type: string
+          format: time
+          nullable: true
+        break_end:
+          type: string
+          format: time
+          nullable: true
+        call_confirmation_required:
+          type: boolean
+        calendar_colors:
+          type: object
+          additionalProperties: {}
+      required:
+      - calendar_step_minutes
+      - call_confirmation_required
+      - closes_at
+      - expected_version
+      - opens_at
+      - service_point
+      - workdays
     InviteResult:
       type: object
       properties:
@@ -5092,7 +5580,7 @@ components:
           readOnly: true
         needs_service:
           type: boolean
-          description: 'Клиент просил подобрать услугу на месте: перезвонить и выбрать
+          description: 'В старой записи услуга не выбрана: выбрать перед выполнением
             (set-service)'
           readOnly: true
         needs_oil:
@@ -5115,6 +5603,36 @@ components:
           type: string
           format: date-time
           title: Окончание
+        post_number:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          nullable: true
+          title: Пост
+        visit_kind:
+          type: string
+          title: Тип приёма
+          maxLength: 16
+        actual_started_at:
+          type: string
+          format: date-time
+          nullable: true
+        released_at:
+          type: string
+          format: date-time
+          nullable: true
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Подтверждено клиентом
+        confirmation_required:
+          type: boolean
+          readOnly: true
+        checkout_state:
+          type: string
+          readOnly: true
+          default: ''
         local_time:
           type: string
           readOnly: true
@@ -5230,8 +5748,10 @@ components:
       required:
       - car_mileage
       - car_vin
+      - checkout_state
       - client_phone
       - client_points
+      - confirmation_required
       - created_at
       - end_at
       - final_price
@@ -5282,6 +5802,28 @@ components:
         service_point:
           type: string
           format: uuid
+        post_number:
+          type: integer
+          maximum: 20
+          minimum: 1
+          nullable: true
+        duration_minutes:
+          type: integer
+          maximum: 1440
+          minimum: 5
+          nullable: true
+        visit_kind:
+          allOf:
+          - $ref: '#/components/schemas/VisitKindEnum'
+          default: scheduled
+        car_model_id:
+          type: string
+          format: uuid
+          nullable: true
+        reservation_id:
+          type: string
+          format: uuid
+          nullable: true
         service:
           type: string
           format: uuid
@@ -5343,7 +5885,7 @@ components:
           readOnly: true
         needs_service:
           type: boolean
-          description: 'Клиент просил подобрать услугу на месте: перезвонить и выбрать
+          description: 'В старой записи услуга не выбрана: выбрать перед выполнением
             (set-service)'
           readOnly: true
         needs_oil:
@@ -5366,6 +5908,36 @@ components:
           type: string
           format: date-time
           title: Окончание
+        post_number:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          nullable: true
+          title: Пост
+        visit_kind:
+          type: string
+          title: Тип приёма
+          maxLength: 16
+        actual_started_at:
+          type: string
+          format: date-time
+          nullable: true
+        released_at:
+          type: string
+          format: date-time
+          nullable: true
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Подтверждено клиентом
+        confirmation_required:
+          type: boolean
+          readOnly: true
+        checkout_state:
+          type: string
+          readOnly: true
+          default: ''
         local_time:
           type: string
           readOnly: true
@@ -5494,8 +6066,10 @@ components:
       required:
       - car_mileage
       - car_vin
+      - checkout_state
       - client_phone
       - client_points
+      - confirmation_required
       - created_at
       - end_at
       - final_price
@@ -5588,6 +6162,30 @@ components:
           type: string
           format: date-time
           title: Окончание
+        post_number:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          nullable: true
+          title: Пост
+        visit_kind:
+          type: string
+          minLength: 1
+          title: Тип приёма
+          maxLength: 16
+        actual_started_at:
+          type: string
+          format: date-time
+          nullable: true
+        released_at:
+          type: string
+          format: date-time
+          nullable: true
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+          title: Подтверждено клиентом
         user:
           type: string
           format: uuid
@@ -5847,9 +6445,21 @@ components:
           format: uuid
         name:
           type: string
+        split_posts:
+          type: boolean
+        posts_count:
+          type: integer
+        slot_minutes:
+          type: integer
+        timezone:
+          type: string
       required:
       - id
       - name
+      - posts_count
+      - slot_minutes
+      - split_posts
+      - timezone
     MasterService:
       type: object
       description: Услуга глазами мастера — с ценой, материалом и остатком.
@@ -5857,6 +6467,23 @@ components:
         id:
           type: string
           format: uuid
+          readOnly: true
+        onec_code:
+          type: string
+          readOnly: true
+          default: ''
+        onec_name:
+          type: string
+          readOnly: true
+          default: ''
+        onec_managed:
+          type: boolean
+          readOnly: true
+        onec_deleted:
+          type: boolean
+          readOnly: true
+        client_visible:
+          type: boolean
           readOnly: true
         category:
           type: string
@@ -5873,6 +6500,19 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+        duration_minutes:
+          type: integer
+          maximum: 720
+          minimum: 0
+          default: 0
+        buffer_minutes:
+          type: integer
+          maximum: 120
+          minimum: 0
+          default: 0
+        online_bookable:
+          type: boolean
+          default: true
         material_price:
           type: string
           format: decimal
@@ -5902,8 +6542,13 @@ components:
           default: 100
       required:
       - category
+      - client_visible
       - id
       - name
+      - onec_code
+      - onec_deleted
+      - onec_managed
+      - onec_name
       - price
       - work_price
     MasterServiceCatalog:
@@ -5922,9 +6567,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MasterServiceCategory'
+        service_sync:
+          readOnly: true
       required:
       - categories
       - points
+      - service_sync
     MasterServiceCategory:
       type: object
       description: Категория точки со своими услугами.
@@ -5953,7 +6601,8 @@ components:
         allow_on_site:
           type: boolean
           default: true
-          description: 'Клиент сможет записаться, не выбрав услугу: мастер перезвонит.'
+          description: Служебная запись без выбранной услуги. Клиентам предлагаем
+            позвонить самим.
         journal_kind:
           allOf:
           - $ref: '#/components/schemas/JournalKindEnum'
@@ -5999,7 +6648,8 @@ components:
         allow_on_site:
           type: boolean
           default: true
-          description: 'Клиент сможет записаться, не выбрав услугу: мастер перезвонит.'
+          description: Служебная запись без выбранной услуги. Клиентам предлагаем
+            позвонить самим.
         journal_kind:
           allOf:
           - $ref: '#/components/schemas/JournalKindEnum'
@@ -6034,6 +6684,19 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+        duration_minutes:
+          type: integer
+          maximum: 720
+          minimum: 0
+          default: 0
+        buffer_minutes:
+          type: integer
+          maximum: 120
+          minimum: 0
+          default: 0
+        online_bookable:
+          type: boolean
+          default: true
         material_price:
           type: string
           format: decimal
@@ -6384,6 +7047,38 @@ components:
       - revenue
       - total
       - work_revenue
+    MovementRequest:
+      type: object
+      properties:
+        at:
+          type: string
+          format: date-time
+        registrar:
+          type: string
+          format: uuid
+        ref:
+          type: string
+          format: uuid
+          nullable: true
+        revenue:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+        cost:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+        vat:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+      required:
+      - at
+      - cost
+      - ref
+      - registrar
+      - revenue
+      - vat
     NextBookingPoints:
       type: object
       description: Сколько баллов можно списать в ближайшую запись.
@@ -6582,7 +7277,12 @@ components:
           nullable: true
         last_error:
           type: string
+        delivery:
+          type: string
+          readOnly: true
+          default: pending
       required:
+      - delivery
       - last_error
       - order_number
       - order_state
@@ -6655,6 +7355,7 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+          nullable: true
         paid_total:
           type: string
           format: decimal
@@ -6670,6 +7371,20 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OrderLineRequest'
+        document_at:
+          type: string
+          maxLength: 32
+        completed_at:
+          type: string
+          maxLength: 32
+        composition:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompositionLineRequest'
+        movements:
+          type: array
+          items:
+            $ref: '#/components/schemas/MovementRequest'
       required:
       - ref
       - version
@@ -6684,6 +7399,12 @@ components:
     OtpRequestRequest:
       type: object
       properties:
+        phone_consent:
+          type: boolean
+        consent_version:
+          type: string
+          minLength: 1
+          maxLength: 32
         phone:
           type: string
           minLength: 1
@@ -6700,7 +7421,9 @@ components:
           - $ref: '#/components/schemas/OtpRequestChannelEnum'
           - $ref: '#/components/schemas/NullEnum'
       required:
+      - consent_version
       - phone
+      - phone_consent
     OtpRequestResponse:
       type: object
       properties:
@@ -6964,7 +7687,8 @@ components:
         allow_on_site:
           type: boolean
           default: true
-          description: 'Клиент сможет записаться, не выбрав услугу: мастер перезвонит.'
+          description: Служебная запись без выбранной услуги. Клиентам предлагаем
+            позвонить самим.
         journal_kind:
           allOf:
           - $ref: '#/components/schemas/JournalKindEnum'
@@ -7025,6 +7749,19 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+        duration_minutes:
+          type: integer
+          maximum: 720
+          minimum: 0
+          default: 0
+        buffer_minutes:
+          type: integer
+          maximum: 120
+          minimum: 0
+          default: 0
+        online_bookable:
+          type: boolean
+          default: true
         material_price:
           type: string
           format: decimal
@@ -7061,6 +7798,38 @@ components:
           type: string
           description: 'Устарело: правит основной автомобиль. Новое — /garage/cars/'
           maxLength: 20
+    PerformerRequest:
+      type: object
+      properties:
+        ref:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+          maxLength: 255
+        participation:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+        rate:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+        accrual_type:
+          type: string
+          maxLength: 255
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,2})?$
+      required:
+      - accrual_type
+      - amount
+      - name
+      - participation
+      - rate
+      - ref
     Period:
       type: object
       properties:
@@ -7869,6 +8638,14 @@ components:
       - id
       - phone
       - role
+    VisitKindEnum:
+      enum:
+      - scheduled
+      - diagnostic
+      type: string
+      description: |-
+        * `scheduled` - scheduled
+        * `diagnostic` - diagnostic
     WorkplaceOrderLineKindEnum:
       enum:
       - work

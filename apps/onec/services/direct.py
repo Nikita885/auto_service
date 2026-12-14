@@ -12,11 +12,13 @@ import json
 import logging
 import uuid
 from datetime import timedelta
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework import serializers
@@ -40,6 +42,8 @@ class DirectError(Exception):
 class DirectHTTPError(DirectError):
     def __init__(self, path, status, trace, *, detail=""):
         self.status = status
+        self.path = path
+        self.trace = trace
         message = f"HTTP-сервис 1С {path} ответил кодом {status}; запрос {trace}"
         super().__init__(f"{detail}. {message}" if detail else message)
 
@@ -48,12 +52,22 @@ class VersionConflict(DirectError):
     pass
 
 
-def _booking_rejection(error):
+def _safe_detail(error, path):
+    # Never echo arbitrary IIS/1C error text or fields from the response.
+    if error.code == 401:
+        return "Не пройдена авторизация в 1С"
+    if error.code not in {403, 422, 500}:
+        return ""
     try:
         body = json.loads(error.read(1024))
-    except (OSError, ValueError):
+    except (OSError, HTTPException, ValueError, RecursionError):
         return ""
-    if isinstance(body, dict) and body.get("error") == "vehicle_owner_conflict":
+    code = body.get("error") if isinstance(body, dict) else None
+    if error.code == 500 and code == "onec_write_failed":
+        return "Ошибка модуля обмена (onec_write_failed), проверьте журнал 1С"
+    if path == "/bookings" and error.code == 403 and code == "test_database_required":
+        return "Запись разрешена только в тестовой базе 1С"
+    if path == "/bookings" and error.code == 422 and code == "vehicle_owner_conflict":
         return "Владелец автомобиля в 1С отличается от клиента записи. Нужна ручная сверка"
     return ""
 
@@ -93,6 +107,7 @@ class Client:
 
     def _request(self, path: str, data: dict | None) -> dict:
         trace = str(uuid.uuid4())
+        context = f"1С {path}, запрос {trace}"
         request = Request(
             self.url + path,
             data=json.dumps(data, ensure_ascii=False).encode() if data is not None else None,
@@ -103,21 +118,26 @@ class Client:
             with self.opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(MAX_RESPONSE + 1)
                 if len(raw) > MAX_RESPONSE:
-                    raise DirectError("Слишком большой ответ HTTP-сервиса 1С")
-                result = json.loads(raw)
+                    raise DirectError(f"Слишком большой ответ HTTP-сервиса {context}")
         except HTTPError as exc:
             status = exc.code
             try:
-                detail = _booking_rejection(exc) if path == "/bookings" and status == 422 else ""
+                detail = _safe_detail(exc, path)
             finally:
                 exc.close()
             if status == 409:
-                raise VersionConflict("Документ изменился в 1С; нужна повторная сверка") from None
+                raise VersionConflict(f"Конфликт версий (409), нужна сверка: {context}") from None
             raise DirectHTTPError(path, status, trace, detail=detail) from None
-        except (URLError, OSError, ValueError):
-            raise DirectError("Нет связи с 1С или получен некорректный JSON") from None
+        except (OSError, HTTPException, ValueError) as exc:
+            cause = exc.reason if isinstance(exc, URLError) else exc
+            reason = "Истекло время ожидания" if isinstance(cause, TimeoutError) else "Ошибка связи"
+            raise DirectError(f"{reason}: {context}") from None
+        try:
+            result = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise DirectError(f"Некорректный JSON: {context}") from None
         if not isinstance(result, dict):
-            raise DirectError("HTTP-сервис 1С вернул неверный формат ответа")
+            raise DirectError(f"Неверный формат ответа: {context}")
         return result
 
 
@@ -171,8 +191,11 @@ def _pending(user, limit):
 
 
 def _linked(user, cursor, limit):
-    # Обходим ВСЕ известные записи, в том числе старые: чек может появиться позже.
-    queryset = sync._visible(user).filter(onec_sync__exported_at__isnull=False)
+    # Даже отменённая во время первого POST запись могла получить заявку.
+    # Чтение квитанции не должно зависеть от паузы между попытками записи.
+    queryset = sync._visible(user).filter(
+        Q(onec_sync__exported_at__isnull=False) | Q(onec_sync__direct_retry_at__isnull=False)
+    )
     rows = list(queryset.filter(pk__gt=cursor).order_by("pk")[:limit]) if cursor else []
     if not rows:
         rows = list(queryset.order_by("pk")[:limit])
@@ -189,6 +212,7 @@ def _failure(booking, message):
     state.save()
 
 
+@transaction.atomic
 def _ack(user, item):
     sync.ack(user, [item])
     BookingSync.objects.filter(booking_id=item["id"]).update(
@@ -267,7 +291,8 @@ def exchange(*, client=None) -> dict:
                 if receipt:
                     booking = requested[identifier]
                     version = _version(receipt["version"])
-                    if version > booking.updated_at or receipt.get("error"):
+                    if (version > booking.updated_at or receipt.get("error")
+                            or not receipt.get("request_version")):
                         raise DirectError("Некорректная подтверждённая версия в 1С")
             for row in items:
                 receipt = row.pop("exported", None)
@@ -313,6 +338,9 @@ def exchange(*, client=None) -> dict:
 
         # Перечитать после применения переносов и статусов из 1С.
         for booking in _pending(user, limit):
+            if str(booking.pk) not in requested:
+                # Очередь могла измениться после /states. Сначала сверим квитанцию.
+                continue
             if str(booking.pk) in missing or str(booking.pk) in blocked_work:
                 continue
             if booking.status in ACTIVE_BOOKING_STATUSES and _car_requires_review(booking):
@@ -322,6 +350,12 @@ def exchange(*, client=None) -> dict:
             exported = getattr(booking, "onec_sync", None)
             payload = sync.snapshot(booking)
             _renew(token)
+            if not exported:
+                # Persist the first attempt before I/O, even if the worker dies
+                # after commit in 1C but before it can record the response.
+                BookingSync.objects.get_or_create(booking=booking, defaults={
+                    "direct_retry_at": timezone.now() + timedelta(seconds=LEASE_SECONDS),
+                })
             try:
                 response = client.post("/bookings", {
                     "booking": payload,

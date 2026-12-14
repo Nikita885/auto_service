@@ -17,6 +17,7 @@
 # .env (любая цель rsync: user@host:/path), и копия уедет за пределы
 # сервера. Без этого бэкап считается наполовину сделанным.
 set -euo pipefail
+umask 077
 
 PROJECT_DIR="${PROJECT_DIR:-/opt/auto_service}"
 ENV_FILE="$PROJECT_DIR/.env"
@@ -35,6 +36,8 @@ KEEP_DAYS="$(env_value BACKUP_KEEP_DAYS)"; KEEP_DAYS="${KEEP_DAYS:-14}"
 BACKUP_DIR="$(env_value BACKUP_DIR)";      BACKUP_DIR="${BACKUP_DIR:-backups}"
 REMOTE="$(env_value BACKUP_REMOTE)"
 
+[[ "$KEEP_DAYS" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid BACKUP_KEEP_DAYS" >&2; exit 1; }
+[[ "$BACKUP_DIR" != /* && "/$BACKUP_DIR/" != *"/../"* ]] || { echo "Invalid BACKUP_DIR" >&2; exit 1; }
 BACKUP_DIR="$PROJECT_DIR/$BACKUP_DIR"
 COMPOSE=(docker compose -f "$PROJECT_DIR/docker-compose.yml" -f "$PROJECT_DIR/docker-compose.prod.yml")
 
@@ -59,6 +62,8 @@ if [ "$(head -c 5 "$partial")" != "PGDMP" ]; then
   exit 1
 fi
 
+# Проверяем каталог архива перед ротацией. Полная проверка — отдельное восстановление.
+"${COMPOSE[@]}" exec -T db pg_restore --list < "$partial" > /dev/null
 mv "$partial" "$target"
 trap - EXIT
 echo "[backup] готово: $target ($(du -h "$target" | cut -f1))"
@@ -72,7 +77,7 @@ echo "[backup] удалено старше $KEEP_DAYS дней: $deleted"
 if [ -n "$REMOTE" ]; then
   if command -v rsync > /dev/null; then
     rsync -a "$target" "$REMOTE/"
-    echo "[backup] копия отправлена в $REMOTE"
+    echo "[backup] удалённая копия отправлена"
   else
     echo "[backup] ВНИМАНИЕ: BACKUP_REMOTE задан, но rsync не установлен" >&2
     exit 1

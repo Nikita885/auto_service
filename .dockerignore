@@ -21,3 +21,12 @@ backups/
 htmlcov/
 static/
 media/
+**/.gradle/
+**/build/
+**/local.properties
+**/*.jks
+**/*.keystore
+**/*.pem
+**/*.key
+**/.env
+**/.env.*

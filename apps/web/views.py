@@ -74,12 +74,15 @@ def install_links(request, invite: str = "") -> dict:
         joiner = "&" if "?" in play_url else "?"
         play_url += joiner + urlencode({"referrer": "invite=" + invite})
 
+    browser_url = reverse("web:app")
+    if invite:
+        browser_url += "?" + urlencode({"invite": invite})
     if platform == "ios":
         cta = company["APP_STORE_URL"] or ios_url
     elif platform == "android":
-        cta = play_url or "#app"
+        cta = play_url or browser_url
     else:
-        cta = "#app"
+        cta = browser_url
 
     return {
         "platform": platform,

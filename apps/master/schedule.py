@@ -4,6 +4,8 @@ from datetime import datetime, timedelta
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -15,6 +17,8 @@ from apps.booking.services.walk_in import point_for_master
 from apps.common.exceptions import NotFoundError, ValidationError
 from apps.common.permissions import IsMaster
 from apps.master.serializers import MasterBookingSerializer
+
+POINT = OpenApiParameter("service_point", OpenApiTypes.UUID, required=True)
 
 
 class IntervalSerializer(serializers.Serializer):
@@ -31,6 +35,12 @@ class IntervalSerializer(serializers.Serializer):
 class ScheduleView(APIView):
     permission_classes = [IsMaster]
 
+    @extend_schema(
+        summary="Смена или неделя по постам",
+        parameters=[POINT, OpenApiParameter("date", OpenApiTypes.DATE, required=True),
+                    OpenApiParameter("days", OpenApiTypes.INT, enum=[1, 7])],
+        responses=OpenApiTypes.OBJECT,
+    )
     def get(self, request):
         point = point_for_master(request.user, request.query_params.get("service_point"))
         try:
@@ -38,8 +48,7 @@ class ScheduleView(APIView):
         except ValueError as exc:
             raise ValidationError("Выберите день", code="bad_date") from exc
         span = serializers.ChoiceField(choices=(1, 7)).run_validation(
-            int(request.query_params.get("days", 1))
-            if str(request.query_params.get("days", 1)).isdigit() else 0,
+            request.query_params.get("days", 1),
         )
         since = point.local_datetime(day, datetime.min.time())
         until = since + timedelta(days=span)
@@ -87,6 +96,15 @@ class ScheduleView(APIView):
                              ).order_by("start_at")],
         })
 
+    @extend_schema(
+        summary="Резерв, перенос, подтверждение звонка или освобождение поста",
+        description="Для звонка или освобождения передайте booking и confirm_call=true "
+                    "или release=true. Для планирования — booking, post_number, start_at, "
+                    "end_at и expected_version. Для резерва — service_point, post_number, "
+                    "start_at, end_at и необязательную причину reason.",
+        request=OpenApiTypes.OBJECT,
+        responses={200: MasterBookingSerializer, 201: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         if request.data.get("confirm_call") is True:
             identifier = serializers.UUIDField().run_validation(request.data.get("booking"))
@@ -110,6 +128,8 @@ class ScheduleView(APIView):
         row = post_schedule.reserve(request.user, request.data.get("service_point"), **data)
         return Response({"id": str(row.pk)}, status=201)
 
+    @extend_schema(summary="Снять резерв поста", description="В теле — UUID service_point "
+                   "и reservation.", request=OpenApiTypes.OBJECT, responses={204: None})
     @transaction.atomic
     def delete(self, request):
         identifier = serializers.UUIDField().run_validation(request.data.get("reservation"))
@@ -124,6 +144,7 @@ class ScheduleView(APIView):
 
 
 class HoursSerializer(serializers.Serializer):
+    service_point = serializers.UUIDField()
     expected_version = serializers.DateTimeField()
     opens_at = serializers.TimeField()
     closes_at = serializers.TimeField()
@@ -139,13 +160,17 @@ class HoursSerializer(serializers.Serializer):
 class WorkshopSettingsView(APIView):
     permission_classes = [IsMaster]
 
+    @extend_schema(parameters=[POINT], responses=OpenApiTypes.OBJECT,
+                   summary="Часы, перерыв и цвета диспетчерской")
     def get(self, request):
         point = point_for_master(request.user, request.query_params.get("service_point"))
         return Response(working_hours.settings_data(point))
 
+    @extend_schema(request=HoursSerializer, responses=OpenApiTypes.OBJECT,
+                   summary="Изменить настройки точки с проверкой версии")
     def post(self, request):
         payload = HoursSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        point = working_hours.update(request.user, request.data.get("service_point"),
-                                     **payload.validated_data)
+        fields = dict(payload.validated_data)
+        point = working_hours.update(request.user, fields.pop("service_point"), **fields)
         return Response(working_hours.settings_data(point))

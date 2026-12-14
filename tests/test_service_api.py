@@ -327,8 +327,10 @@ def test_price_edit_below_material_is_refused(auth, master_user, service):
 
     assert resp.status_code == 400
     assert resp.json()["error"]["code"] == "material_above_price"
+    assert "3900.00" in resp.json()["error"]["message"]
     service.refresh_from_db()
     assert service.price == Decimal("4800.00")
+    assert service.material_price == Decimal("3900.00")
 
 
 def test_duplicate_names_conflict(auth, master_user, point, category, service):

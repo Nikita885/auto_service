@@ -6,7 +6,7 @@
   const metrics = ["revenue", "cost", "gross", "reward", "after_reward"];
   const kinds = { work: "Работа", material: "Материал работы", stock: "Запас",
     customer_material: "Материал заказчика" };
-  const money = (value) => value == null ? "—" : fmt.money(value);
+  const money = (value) => value == null ? "—" : fmt.money(value, 2);
   let generation = 0;
   let shownQuery = null;
 
@@ -14,8 +14,9 @@
     return "<tr>" + values.map(value => "<" + tag + ">" + esc(value) + "</" + tag + ">").join("") + "</tr>";
   }
 
-  function table(columns, rows) {
-    return '<div class="table-wrap"><table><thead>' + cells(columns, "th") + "</thead><tbody>" +
+  function table(columns, rows, title) {
+    return '<div class="table-wrap" tabindex="0" role="region" aria-label="' + esc(title) +
+      '"><table><thead>' + cells(columns, "th") + "</thead><tbody>" +
       rows.map(row => cells(row, "td")).join("") + "</tbody></table></div>";
   }
 
@@ -49,17 +50,19 @@
       ]);
       return "<details><summary>" + esc([doc.number, doc.booking, doc.point,
         money(doc.totals.revenue)].filter(Boolean).join(" · ")) + "</summary>" +
-        table(["Дата", "Строка", "Исполнитель", "Участие", "Цена", ...headings], byEmployee) +
+        table(["Дата", "Строка", "Исполнитель", "Участие", "Цена", ...headings], byEmployee, "Движения") +
         "<details><summary>Состав заказ-наряда</summary>" +
         table(["Тип", "Наименование", "Количество", "Цена", "Скидка", "Сумма",
           "Связанная работа", "Материалы к работе", "База до / после скидки",
-          "Начисление 1С"], composition) + "</details></details>";
+          "Начисление 1С"], composition, "Состав заказ-наряда") + "</details></details>";
     });
     const gaps = report.incomplete.length ? "<details><summary>Заказ-наряды без движений (" +
       report.incomplete.length + ")</summary>" + table(["Заказ-наряд", "Запись"],
-      report.incomplete.map(item => [item.order || "—", item.booking])) + "</details>" : "";
-    $("#finance-output").innerHTML = table(["Выручка", ...keys.map(key => names[key]), "Итого"], groups) +
-      table(["Категория", ...headings], totals) + gaps + documents.join("");
+      report.incomplete.map(item => [item.order || "—", item.booking]), "Без движений") + "</details>" : "";
+    $("#finance-output").innerHTML = (documents.length ?
+      '<h3>Итоги за период</h3>' + table(["Категория", ...headings], totals, "Итоги") +
+      '<h3>Выручка по исполнителям</h3>' + table(["Категория", ...keys.map(key => names[key]), "Итого"], groups, "Выручка по исполнителям") +
+      '<h3>Заказ-наряды</h3>' : "") + gaps + documents.join("");
   }
 
   function clear() {
@@ -98,7 +101,7 @@
       status.textContent = "Загружаем отчёт…";
       const report = await guard(() => api.get(url + "?" + params));
       if (request !== generation) return;
-      if (!report) { status.textContent = "Отчёт не загрузился."; return; }
+      if (!report) { status.textContent = "Отчёт не загрузился. Повторите запрос кнопкой «Показать»."; return; }
       status.textContent = report.documents.length
         ? "Заказ-нарядов в движениях: " + report.documents.length + ". Прочерк означает, что показатель не определён."
         : "В обмене нет движений за выбранный период.";
@@ -118,13 +121,23 @@
       exportButton.disabled = false;
     }
     form.onsubmit = event => { event.preventDefault(); load(); };
-    form.onchange = () => { exportButton.disabled = true; };
+    form.oninput = form.onchange = () => {
+      ++generation;
+      shownQuery = null;
+      exportButton.disabled = true;
+      $("#finance-output").replaceChildren();
+      $("#finance-status").textContent = "Фильтры изменились. Нажмите «Показать».";
+    };
     $$("[data-finance-days]").forEach(button => { button.onclick = () => load(button.dataset.financeDays); });
     exportButton.onclick = async () => {
       if (shownQuery === null) return;
       const query = shownQuery;
+      const request = generation;
+      exportButton.disabled = true;
       const blob = await guard(() => api.request(url + "xlsx/?" + query, { blob: true }));
-      if (!blob || query !== shownQuery) return;
+      if (request !== generation || query !== shownQuery) return;
+      exportButton.disabled = false;
+      if (!blob) return;
       const href = URL.createObjectURL(blob);
       el("a", { href, download: "onec-finance.xlsx" }).click();
       setTimeout(() => URL.revokeObjectURL(href), 1000);

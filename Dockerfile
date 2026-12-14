@@ -1,3 +1,21 @@
+ARG REQUIREMENTS=dev
+
+FROM scratch AS source-dev
+COPY . /app/
+
+# Keep test tools, internal documentation and mobile sources out of runtime layers.
+FROM python:3.12-slim AS source-prod
+COPY apps/ /app/apps/
+COPY config/ /app/config/
+COPY docker/entrypoint.sh /app/docker/entrypoint.sh
+COPY manage.py /app/
+# play_readiness reads targetSdk from this file. No signing properties are copied.
+COPY mobile/android/app/build.gradle /app/mobile/android/app/build.gradle
+RUN rm /app/apps/accounts/management/commands/bootstrap_demo.py \
+       /app/apps/web/templates/web/review_demo.html
+
+FROM source-${REQUIREMENTS} AS source
+
 FROM python:3.12-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -12,18 +30,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements/ /app/requirements/
-ARG REQUIREMENTS=dev
-RUN pip install -r /app/requirements/${REQUIREMENTS}.txt
-
-COPY . /app/
+ARG REQUIREMENTS
+RUN python -m pip install --upgrade pip==26.3.1 \
+    && python -m pip install -r /app/requirements/${REQUIREMENTS}.txt
 
 RUN adduser --disabled-password --gecos "" appuser \
     && mkdir -p /app/static /app/media \
-    && chown -R appuser:appuser /app \
-    # Бит исполнения ставим здесь, а не полагаемся на права из репозитория:
-    # Windows их не отслеживает, и после клона на Linux ENTRYPOINT падал бы
-    # с «permission denied».
-    && chmod +x /app/docker/entrypoint.sh
+    && chown appuser:appuser /app /app/static /app/media
+COPY --from=source --chown=appuser:appuser /app/ /app/
+RUN chmod +x /app/docker/entrypoint.sh
 USER appuser
 
 ENTRYPOINT ["/app/docker/entrypoint.sh"]

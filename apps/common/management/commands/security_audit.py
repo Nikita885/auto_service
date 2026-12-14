@@ -340,7 +340,7 @@ def _check_db_password() -> Finding:
 
 
 def _check_bootstrap_demo() -> Finding:
-    value = os.environ.get("BOOTSTRAP_DEMO", "true").lower()
+    value = os.environ.get("BOOTSTRAP_DEMO", "false").lower()
     if value == "true":
         return Finding(
             FAIL,

@@ -39,7 +39,7 @@ const html=d=>template.replace('__DATA_JSON__',JSON.stringify(d).replace(/</g,'\
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'no page overflow at 1024');
  await page.setViewportSize({width:1280,height:900});
  await page.screenshot({path:out+'/interface-1280.png',fullPage:true});
- await page.setContent(html({connected:false,url:'https://moi-servis.ru',phone:'',ui:{}}));
+ await page.setContent(html({connected:false,url:'https://mautoservice.ru',phone:'',ui:{}}));
  await page.locator('#phone').fill('+79000000001');await page.locator('#password').fill('not-a-real-password');
  const login=page.locator('[data-action=login]');await login.dispatchEvent('mousedown');
  request=JSON.parse(decodeURIComponent(await login.getAttribute('name')));

@@ -25,12 +25,12 @@ test("workshop retains disabled services, filters 1C and preserves cents", {
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({ headless: true, executablePath: process.env.PW_EXECUTABLE });
   try {
-    for (const width of [1440, 390]) {
+    for (const width of [1440, 390, 360]) {
       const page = await browser.newPage({ viewport: { width, height: 1000 } });
       const errors = [];
       const unexpected = [];
       const downloads = [];
-      const role = width === 1440 ? "admin" : "master";
+      const role = width === 390 ? "master" : "admin";
       page.on("pageerror", error => errors.push(error.message));
       await page.addInitScript(() => {
         localStorage.setItem("staff.access", "ui-test"); localStorage.setItem("staff.refresh", "ui-test");
@@ -68,7 +68,7 @@ test("workshop retains disabled services, filters 1C and preserves cents", {
           conflicts:[], overdue:[],
         };
         else if (p === "/master/finance/") {
-          const totals = { revenue: 900, cost: 400, gross: 500, reward: 360, after_reward: 500 };
+          const totals = { revenue: 900.01, cost: 950.02, gross: -50.01, reward: null, after_reward: null };
           data = {
             period: { date_from: "2026-12-01", date_to: "2026-12-08" },
             employees: { sem: "Семёнов" }, totals, incomplete: [],
@@ -94,10 +94,19 @@ test("workshop retains disabled services, filters 1C and preserves cents", {
         await financeTab.click();
         await page.locator("#finance-output summary").filter({ hasText: "НФ-125" }).click();
         assert.match(await page.locator("#finance-output").innerText(), /Диагностика/);
+        const total = page.getByRole("region", { name: "Итоги", exact: true });
+        assert.match(await total.innerText(), /900,01\s₽.*950,02\s₽.*-50,01\s₽.*—.*—/);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await total.focus();
+        assert.ok(await total.evaluate(el => el === document.activeElement));
+        await page.screenshot({path: `test-results/finance-${width}.png`});
         const downloaded = page.waitForEvent("download");
         await page.getByRole("button", { name: "Excel", exact: true }).click();
         assert.equal((await downloaded).suggestedFilename(), "onec-finance.xlsx");
         assert.equal(downloads[0].get("date_from"), "2026-12-01");
+        await page.locator("#finance-form [name=date_from]").fill("2026-12-03");
+        assert.equal(await page.locator("#finance-export").isDisabled(), true);
+        assert.equal(await page.locator("#finance-output").innerText(), "");
       } else {
         await page.locator("#workspace").waitFor();
         assert.equal(await financeTab.isVisible(), false);
@@ -121,8 +130,26 @@ test("workshop retains disabled services, filters 1C and preserves cents", {
       assert.equal(await page.locator("#svc-price").inputValue(), "1250.99");
       assert.equal(await page.locator("#svc-material").count(), 0);
       assert.equal(await page.locator("#svc-minutes").inputValue(), "0");
+      await page.locator("#svc-price").fill("50.14");
+      await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+      assert.match(await page.locator("#svc-price").evaluate(el => el.validationMessage), /50,15/);
+      assert.equal(rows[0].price, "1250.99");
+      await page.locator("#svc-price").fill("1250.99");
+      assert.ok(await page.locator("#svc-revised-material").isHidden());
+      await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+      await page.locator("#svc-price").waitFor({ state: "detached" });
+      assert.equal(rows[0].price, "1250.99");
+      assert.equal(rows[0].material_price, "50.15");
+      await page.getByRole("button", { name: "Изменить Шиномонтаж", exact: true }).click();
+      await page.locator("#svc-price").fill("50.14");
+      await page.locator("#svc-revised-material").fill("50.15");
       await page.getByRole("button", { name: "Сохранить", exact: true }).click();
       assert.equal(rows[0].price, "1250.99");
+      await page.locator("#svc-revised-material").fill("30.13");
+      await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+      await page.locator("#svc-price").waitFor({ state: "detached" });
+      assert.equal(rows[0].price, "50.14");
+      assert.equal(rows[0].material_price, "30.13");
       await fs.mkdir("test-results", { recursive: true });
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: `test-results/master-${width}.png`, fullPage: true });

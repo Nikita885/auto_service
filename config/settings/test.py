@@ -1,7 +1,11 @@
 from config.settings.base import *  # noqa: F401,F403
-from config.settings.base import ASSISTANT, OTP, REST_FRAMEWORK
+from config.settings.base import ASSISTANT, DATABASES, OTP, REST_FRAMEWORK
 
 DEBUG = False
+
+# Поток Channels живёт дольше теста. Не удерживать его соединение с временной
+# БД, когда pytest-django завершает прогон и удаляет базу.
+DATABASES["default"]["CONN_MAX_AGE"] = 0
 
 # Тесты не должны ходить в брокер.
 CELERY_TASK_ALWAYS_EAGER = True

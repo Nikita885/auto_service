@@ -12,7 +12,7 @@
 
   /* ------------------------------------------------------------ токены */
 
-  function createStore(scope) {
+  function createStore(scope, onSessionChange) {
     const k = (name) => scope + "." + name;
     // В Android-оболочке токены клиента лежат в зашифрованном хранилище
     // приложения (ключ — в Android Keystore), а не в localStorage WebView:
@@ -23,11 +23,13 @@
     return {
       get access() { return box.getItem(k("access")); },
       get refresh() { return box.getItem(k("refresh")); },
-      save(access, refresh) {
+      save(access, refresh, rotating = false) {
+        if (!rotating) onSessionChange();
         box.setItem(k("access"), access);
         if (refresh) box.setItem(k("refresh"), refresh);
       },
       clear() {
+        onSessionChange();
         box.removeItem(k("access"));
         box.removeItem(k("refresh"));
       },
@@ -48,9 +50,11 @@
   /* ------------------------------------------------------------- клиент */
 
   function createClient(scope, options) {
-    const store = createStore(scope);
     const opts = options || {};
     let refreshing = null;
+    let session = 0;
+    let rotated = null;
+    const store = createStore(scope, () => { session++; refreshing = null; rotated = null; });
 
     async function raw(path, { method = "GET", body = null, auth = true, blob = false } = {}) {
       const headers = { "Content-Type": "application/json" };
@@ -58,27 +62,25 @@
 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 30000);
-      let res;
-      try { res = await fetch(API + path, {
-        method,
-        headers,
-        body: body === null ? null : JSON.stringify(body),
-        signal: controller.signal,
-      }); } finally { clearTimeout(timeout); }
-
-      if (res.status === 204) return null;
-      if (res.ok && blob) return res.blob();
-
-      const data = await res.json().catch(() => null);
-      if (res.ok) return data;
-
-      const err = (data && data.error) || {};
-      throw new ApiError(
-        err.code || String(res.status),
-        err.message || res.statusText,
-        err.details,
-        res.status
-      );
+      try {
+        const res = await fetch(API + path, {
+          method, headers, body: body === null ? null : JSON.stringify(body),
+          signal: controller.signal,
+        });
+        if (res.status === 204) return null;
+        if (res.ok && blob) return await res.blob();
+        if (res.ok) {
+          try { return await res.json(); }
+          catch (err) {
+            if (err.name !== "SyntaxError") throw err;
+            throw new ApiError("bad_response", "Ответ сервера не удалось прочитать. Обновите данные.");
+          }
+        }
+        const data = await res.json().catch(() => null);
+        const err = data?.error || {};
+        throw new ApiError(err.code || String(res.status), err.message || res.statusText,
+          err.details, res.status);
+      } finally { clearTimeout(timeout); }
     }
 
     // Access живёт час: молча обновляем его по refresh и повторяем запрос,
@@ -86,40 +88,58 @@
     async function renew() {
       if (!store.refresh) { store.clear(); return false; }
       if (!refreshing) {
+        const previous = store.refresh;
+        const started = session;
         refreshing = raw("/auth/token/refresh/", {
           method: "POST",
-          body: { refresh: store.refresh },
+          body: { refresh: previous },
           auth: false,
         })
           .then((data) => {
-            store.save(data.access, data.refresh);
+            if (started !== session || previous !== store.refresh) return false;
+            if (!data?.access) throw new ApiError("bad_response", "Не удалось обновить сессию.");
+            store.save(data.access, data.refresh, true);
+            rotated = { access: store.access, refresh: store.refresh };
             return true;
           })
           .catch((err) => {
             // Только окончательный отказ авторизации завершает сессию.
             // Сеть и 5xx не делают действующий refresh недействительным.
             if (err.status === 400 || err.status === 401 || err.status === 403) {
-              store.clear();
+              if (started === session && previous === store.refresh) store.clear();
               return false;
             }
             throw err;
           })
-          .finally(() => { refreshing = null; });
+          .finally(() => { if (started === session) refreshing = null; });
       }
       return refreshing;
     }
 
     async function request(path, config) {
+      if (config?.auth === false) return raw(path, config);
+      const started = session;
+      const access = store.access;
+      const refresh = store.refresh;
+      const current = () => started === session && (
+        (access === store.access && refresh === store.refresh) ||
+        (rotated && rotated.access === store.access && rotated.refresh === store.refresh)
+      );
+      let result;
       try {
-        return await raw(path, config);
+        result = await raw(path, config);
       } catch (err) {
-        if (err.status !== 401 || (config && config.auth === false)) throw err;
-        if (!(await renew())) {
-          if (opts.onSignedOut) opts.onSignedOut();
+        if (err.status !== 401 || !current()) throw err;
+        // A late 401 may arrive after another request has already rotated tokens.
+        if (access === store.access && refresh === store.refresh && !(await renew())) {
+          if (!store.refresh && opts.onSignedOut) opts.onSignedOut();
           throw err;
         }
-        return raw(path, config);
+        if (!current() || !store.access) throw err;
+        result = await raw(path, config);
       }
+      if (!current()) throw new ApiError("session_changed", "Сеанс изменился.");
+      return result;
     }
 
     return {
@@ -217,9 +237,9 @@
   const DOW = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
 
   const fmt = {
-    money(value) {
+    money(value, minimumFractionDigits = 0) {
       const n = Number(value || 0);
-      return n.toLocaleString("ru-RU", { maximumFractionDigits: 0 }) + " ₽";
+      return n.toLocaleString("ru-RU", { minimumFractionDigits, maximumFractionDigits: 2 }) + " ₽";
     },
     number(value) {
       return Number(value || 0).toLocaleString("ru-RU");

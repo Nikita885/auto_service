@@ -11,7 +11,7 @@ from datetime import time, timedelta
 from decimal import Decimal
 
 import pytest
-from asgiref.sync import sync_to_async
+from channels.db import database_sync_to_async
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
 from django.urls import reverse
@@ -320,7 +320,7 @@ async def test_call_reaches_every_master_of_the_point(master_user, booking):
     assert connected
     await communicator.receive_json_from(timeout=3)  # master.ready
 
-    await sync_to_async(calls_service.log_call)(
+    await database_sync_to_async(calls_service.log_call)(
         master_user, booking_id=booking.pk, outcome="reached", note="личное"
     )
     message = await communicator.receive_json_from(timeout=3)

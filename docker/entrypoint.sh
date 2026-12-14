@@ -16,13 +16,16 @@ wait_for "redis" 6379 redis
 case "${1:-api}" in
   api)
     python manage.py migrate --noinput
-    python manage.py collectstatic --noinput || true
+    python manage.py collectstatic --noinput
+    test -r /app/static/web/js/workshop-calendar.js
     # Демо-данные создают учётки с паролями из README. На проде это открытая
     # дверь в админку, поэтому заливка только по явному разрешению.
-    if [ "${BOOTSTRAP_DEMO:-true}" = "true" ]; then
-      python manage.py bootstrap_demo || true
+    if [ "${BOOTSTRAP_DEMO:-false}" = "true" ]; then
+      python manage.py bootstrap_demo
     fi
-    exec daphne -b 0.0.0.0 -p 8000 config.asgi:application
+    # Daphne logs the full query including search terms. nginx records the
+    # path without arguments. Keep Daphne's normal error and lifecycle logs.
+    exec daphne --access-log /dev/null -b 0.0.0.0 -p 8000 config.asgi:application
     ;;
   worker)
     exec celery -A config worker -l info

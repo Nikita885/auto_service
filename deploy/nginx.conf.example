@@ -9,7 +9,7 @@
 # него. Так у страницы один канонический адрес — иначе поисковики видят один и
 # тот же контент на пяти адресах и делят между ними вес.
 #
-# Основной — moi-servis.ru. Домены прошлого бренда «Экспресс Замена»
+# Основной — mautoservice.ru. Домены прошлого бренда «Экспресс Замена»
 # (ekspres-zamena.ru, экспрес-замена.рф) остались и ведут сюда же с
 # сохранением пути: у них есть история и их успели раздать.
 # Прежний основной moiservis.pro передан другому проекту на этом же
@@ -26,7 +26,7 @@
 # ротируются, доступный всем, кто дотянулся до сервера или до выгрузки логов.
 # `$uri` — тот же путь, но без параметров.
 log_format ws_no_args '$remote_addr - [$time_local] "$request_method $uri" '
-                      '$status $body_bytes_sent "$http_referer" "$http_user_agent"';
+                      '$status $body_bytes_sent';
 
 # Вход в Django-админку — единственная форма на сайте, которую защищает только
 # пароль: API-эндпоинты входа лимитирует сам DRF, а здесь перебирать можно
@@ -36,6 +36,7 @@ limit_req_zone $binary_remote_addr zone=admin_login:10m rate=10r/m;
 
 # ---------------------------------------------------------------- редирект
 server {
+    access_log /var/log/nginx/access.log ws_no_args;
     listen 80;
     listen [::]:80;
     server_name ekspres-zamena.ru
@@ -45,22 +46,24 @@ server {
 
     # 301, а не 302: постоянный редирект поисковики учитывают при склейке
     # адресов, временный — нет. Путь и параметры сохраняются.
-    return 301 https://moi-servis.ru$request_uri;
+    return 301 https://mautoservice.ru$request_uri;
 }
 
 # www основного домена — на основной, без www: у страницы один адрес.
 server {
+    access_log /var/log/nginx/access.log ws_no_args;
     listen 80;
     listen [::]:80;
-    server_name www.moi-servis.ru;
-    return 301 https://moi-servis.ru$request_uri;
+    server_name www.mautoservice.ru;
+    return 301 https://mautoservice.ru$request_uri;
 }
 
 # ---------------------------------------------------------------- основной
 server {
+    access_log /var/log/nginx/access.log ws_no_args;
     listen 80;
     listen [::]:80;
-    server_name moi-servis.ru;
+    server_name mautoservice.ru;
 
     # Загрузки пользователей: аватары и вложения крупнее дефолтного 1 МБ.
     client_max_body_size 10m;
@@ -80,9 +83,9 @@ server {
     }
 
     location /media/ {
-        alias /opt/auto_service/media/;
+        # Вложения требуют проверки прав на объект в приложении.
+        return 404;
         access_log off;
-        expires 7d;
     }
 
     # Живой статус записи и канал сотрудника. Отдельная секция нужна из-за

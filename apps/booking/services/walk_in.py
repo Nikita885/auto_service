@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 
 from apps.accounts import services as accounts_services
@@ -43,7 +44,7 @@ def point_for_master(master, point_id, *, lock: bool = False) -> ServicePoint:
         qs = qs.select_for_update()
     try:
         point = qs.get(pk=point_id)
-    except (ServicePoint.DoesNotExist, ValueError) as exc:
+    except (ServicePoint.DoesNotExist, ValueError, DjangoValidationError) as exc:
         raise NotFoundError("Точка не найдена", code="point_not_found") from exc
 
     allowed = master.accessible_point_ids()

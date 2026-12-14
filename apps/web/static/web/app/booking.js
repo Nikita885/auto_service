@@ -448,30 +448,19 @@ const PARTS = [["Утро", 0, 12], ["День", 12, 17], ["Вечер", 17, 24]
     и та же сетка и одно правило свободного поста. `initial` — уже
     выбранное время (вернулись на шаг): открываемся на его дне. */
 export function SlotPicker({ pointId, zone, pointName, busy, actionLabel, onPick, initial }) {
-  const [days, setDays] = useState(null);
-  const [day, setDay] = useState(null);
-  const [slots, setSlots] = useState(null);
+  const [selectedDay, setDay] = useState(null);
   const [picked, setPicked] = useState(initial || null);
+  const path = "/service-points/" + pointId + "/slots/";
+  const calendar = useLoad(() => api.get(path), [path]);
+  const days = calendar.data?.available_days;
+  const preferred = selectedDay || (initial && localDay(initial, zone));
+  const day = days?.includes(preferred) ? preferred : days?.[0];
+  const times = useLoad(async () => day ? { day, path, ...await api.get(path + "?date=" + day) } : null,
+    [path, day]);
+  const slots = times.data?.day === day && times.data?.path === path ? times.data.slots : null;
+  const selected = slots?.some(slot => sameMoment(picked, slot.start_at)) ? picked : null;
 
-  useEffect(() => {
-    call(() => api.get("/service-points/" + pointId + "/slots/")).then((data) => {
-      const list = (data && data.available_days) || [];
-      setDays(list);
-      const initialDay = initial && localDay(initial, zone);
-      setDay(list.includes(initialDay) ? initialDay : list[0] || null);
-    });
-  }, [pointId]);
-
-  useEffect(() => {
-    if (!day) return;
-    let active = true;
-    setSlots(null);
-    setPicked(initial && localDay(initial, zone) === day ? initial : null);
-    call(() => api.get("/service-points/" + pointId + "/slots/?date=" + day)).then((data) => {
-      if (active) setSlots((data && data.slots) || []);
-    });
-    return () => { active = false; };
-  }, [pointId, day]);
+  if (calendar.error) return html`<${LoadError} error=${calendar.error} onRetry=${calendar.reload} />`;
 
   if (!days) {
     return html`<div class="stack" aria-busy="true"><${Skel} h="var(--control-lg)" r="var(--radius)" /><${Skel} h="var(--space-9)" r="var(--radius)" /></div>`;
@@ -495,7 +484,8 @@ export function SlotPicker({ pointId, zone, pointName, busy, actionLabel, onPick
         </button>`;
       })}
     </div>
-    ${slots === null ? html`<${Skel} h="var(--space-9)" r="var(--radius)" />` : slots.length === 0
+    ${times.error ? html`<${LoadError} error=${times.error} onRetry=${times.reload} />`
+      : slots === null ? html`<${Skel} h="var(--space-9)" r="var(--radius)" />` : slots.length === 0
       ? html`<p class="muted">На этот день всё занято — выберите другой.</p>`
       : PARTS.map(([title, from, to]) => {
           const group = slots.filter((s) => { const h = Number(s.local_time.slice(0, 2)); return h >= from && h < to; });
@@ -510,9 +500,9 @@ export function SlotPicker({ pointId, zone, pointName, busy, actionLabel, onPick
         })}
     <p class="hint">Время — по адресу «${pointName}».</p>
     <div class="sticky-actions">
-      <button class="btn btn-primary btn-lg" type="button" disabled=${!picked || busy}
-        onClick=${() => onPick(picked)}>
-        ${picked ? actionLabel + " · " + visitTime(picked, zone) : "Выберите время"}
+      <button class="btn btn-primary btn-lg" type="button" disabled=${!selected || busy || times.loading || times.error}
+        onClick=${() => onPick(selected)}>
+        ${selected ? actionLabel + " · " + visitTime(selected, zone) : "Выберите время"}
       </button>
     </div>
   </section>`;
@@ -541,7 +531,7 @@ function ConfirmStep({ draft, busy, confirm }) {
       <textarea id="comment" rows="2" maxlength="500" placeholder="Если есть пожелания к обслуживанию"
         value=${comment} onInput=${(e) => setComment(e.target.value)}></textarea>
     </div>
-    <p class="hint">Баллами можно оплатить до ${CONFIG.maxDiscount}% чека — скажите мастеру при расчёте.</p>
+    <p class="hint">Стоимость работ и материалов согласуйте с мастером до начала ремонта.</p>
     <div class="sticky-actions">
       <button class="btn btn-primary btn-lg" type="button" disabled=${busy} onClick=${() => confirm(comment, carId)}>
         ${busy ? "Записываем…" : "Подтвердить запись"}
@@ -557,7 +547,8 @@ function Created({ booking, onDone }) {
   return html`<div class="stack-lg">
     <div class="done-head">
       <span class="done-mark" dangerouslySetInnerHTML=${{ __html: window.App.icon("check", 30) }}></span>
-      <h2>Вы записаны</h2>
+      <h2>${booking.confirmation_required ? "Время зарезервировано" : "Вы записаны"}</h2>
+      ${booking.confirmation_required && html`<p>Мастер позвонит, чтобы подтвердить услугу и время приезда.</p>`}
       <p class="done-when">${visitTime(booking.start_at, point.timezone)}</p>
     </div>
     <div class="ticket-stub ticket-stub-solo">
@@ -569,7 +560,7 @@ function Created({ booking, onDone }) {
       <${InfoRow} icon=${kindIcon(booking.category_kind)} label=${booking.category_title || "Услуга"}>${booking.service_title}</${InfoRow}>
       ${booking.car && html`<${InfoRow} icon="car" label="Машина">${carLabel(booking.car)}</${InfoRow}>`}
     </div>
-    ${booking.oil_on_site && html`<p class="hint">${CALLBACK_TEXT}.</p>`}
+    ${booking.oil_on_site && !booking.confirmation_required && html`<p class="hint">${CALLBACK_TEXT}.</p>`}
     <button class="btn btn-primary btn-block btn-lg" type="button" onClick=${onDone}>Готово</button>
   </div>`;
 }

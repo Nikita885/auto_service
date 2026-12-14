@@ -161,3 +161,38 @@ def test_finance_dates_rights_rounding_and_reposting(booking, master_user, clien
     assert returned.data["totals"]["revenue"] == Decimal("-900.01")
     assert returned.data["totals"]["gross"] == Decimal("-500.00")
     assert returned.data["totals"]["reward"] is None
+
+
+def test_unposted_sale_is_excluded_but_separate_movement_is_retained(
+    booking, master_user, auth,
+):
+    item = _composition(booking)
+    order = item["order"]
+    order["composition"].pop()  # material supplied as part of the work only
+    order["movements"][1].update(cost="150.10", revenue="300.02")
+    assert _apply(master_user, item)["ok"]
+    client = auth(User.objects.create_superuser(phone="+79000000263"))
+    url = reverse("v1:master:finance")
+    period = {"date_from": "2026-12-08", "date_to": "2026-12-08"}
+    report = client.get(url, period).data
+    assert report["totals"]["revenue"] == Decimal("1200.03")
+    assert report["breakdown"][1]["totals"]["cost"] == Decimal("150.10")
+    assert report["breakdown"][1]["totals"]["reward"] is None
+    order.update(posted=False, version="o2")
+    assert _apply(master_user, item)["ok"]
+    report = client.get(url, period).data
+    assert report["totals"]["revenue"] is None
+    assert report["breakdown"][0]["by_employee"]["unassigned"]["revenue"] is None
+    assert len(report["incomplete"]) == 1
+    order["movements"].append({
+        **order["movements"][1], "registrar": str(uuid4()), "cost": "-150.10", "revenue": "-300.02",
+    })
+    for _ in range(2):
+        assert _apply(master_user, item)["ok"]
+    report = client.get(url, period).data
+    assert report["totals"]["gross"] == Decimal("-149.92")
+    assert OrderSnapshot.objects.filter(current=True).count() == 1
+    with ZipFile(BytesIO(client.get(reverse("v1:master:finance-xlsx"), period).content)) as book:
+        for sheet in ("sheet1", "sheet2"):
+            xml = ElementTree.fromstring(book.read(f"xl/worksheets/{sheet}.xml"))
+            assert any(n.text == "-149.92" for n in xml.findall(".//{*}v"))

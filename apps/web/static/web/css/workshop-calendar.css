@@ -1,4 +1,24 @@
 /* Dispatcher workspace: real API data, contextual actions and a full desktop shift. */
+[data-panel=finance] .workshop-settings { max-width: 1540px; margin-inline: auto; min-width: 0; }
+#finance-form { margin-top: 16px; align-items: flex-end; }
+#finance-form label { display: grid; gap: 5px; min-width: 0; }
+#finance-form .btn { min-height: 40px; }
+#finance-output { min-width: 0; font-variant-numeric: tabular-nums; }
+#finance-output h3 { margin: 24px 0 10px; font-size: 17px; }
+#finance-output .table-wrap { box-shadow: none; border-radius: 8px; }
+#finance-output .table-wrap:focus-visible { outline: 2px solid var(--primary, #1762cb); }
+#finance-output :is(th,td) { padding: 11px 12px; white-space: nowrap; }
+#finance-output :is(th,td):not(:first-child) { text-align: right; }
+#finance-output [aria-label="Итоги"] tbody tr:first-child { font-weight: 700; }
+#finance-output summary { padding: 13px 0; cursor: pointer; font-weight: 600; }
+#finance-output > details { border-top: 1px solid var(--border); }
+#finance-output details details { margin-left: 12px; }
+@media (max-width: 650px) {
+  [data-panel=finance] .workshop-settings { padding: 14px; }
+  #finance-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #finance-form label:has(select) { grid-column: 1 / -1; }
+  #finance-form :is(input,select) { width: 100%; min-width: 0; }
+}
 .workshop-calendar{--cal-border:var(--line,#dce4ef);--cal-paper:var(--surface,#fff);color:var(--text,#14233b);display:flex;flex-direction:column;gap:10px;min-height:0}
 .staff .header{background:#112340;color:#edf4ff;border:0;height:60px}
 .staff .header .wrap{width:calc(100% - 48px);max-width:2200px;height:60px;gap:18px}

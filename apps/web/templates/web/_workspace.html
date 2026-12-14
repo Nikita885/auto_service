@@ -25,14 +25,14 @@
       <label>Точка <select name="service_point"><option value="">Все точки</option></select></label>
       <label>Исполнитель <select name="employee"><option value="">Все исполнители</option></select></label>
       <button class="btn btn-primary" type="submit">Показать</button>
-      <button class="btn" type="button" id="finance-export">Excel</button>
+      <button class="btn" type="button" id="finance-export" disabled>Excel</button>
     </form>
     <div class="toolbar" aria-label="Быстрые периоды">
       <button class="btn" type="button" data-finance-days="7">7 дней</button>
       <button class="btn" type="button" data-finance-days="30">30 дней</button>
       <button class="btn" type="button" data-finance-days="90">90 дней</button>
     </div>
-    <p class="hint">Период по местным датам движений «Продажи». В себестоимость работ 1С уже входят начисления и связанные материалы.</p>
+    <p class="hint">Период определяется по местной дате движения в регистре «Продажи». Отчёт не вычитает начисления из прибыли повторно. Включение начислений в себестоимость требует сверки с 1С.</p>
     <p id="finance-status" class="hint" role="status"></p>
     <div id="finance-output"></div>
   </section>

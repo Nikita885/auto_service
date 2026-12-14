@@ -2,7 +2,7 @@
 {% load humanize static web_tags %}
 
 {% block title %}{{ company.NAME }} — {{ company.TAGLINE }}{% endblock %}
-{% block description %}{{ company.NAME }}: обслуживание автомобиля по записи из приложения или по телефону {{ company.PHONE }}. Свой пост к назначенному времени, без очереди и без «оставьте машину до вечера».{% endblock %}
+{% block description %}{{ company.NAME }}: обслуживание автомобиля по записи из приложения или по телефону {{ company.PHONE }}. Выберите услугу, адрес и время визита.{% endblock %}
 
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'web/css/landing.css' %}">
@@ -70,10 +70,10 @@
       <div class="hero-text">
         <span class="kicker">Услуги автосервиса · {{ points|length }} {{ points|length|ru_plural:"адрес,адреса,адресов" }} в городе</span>
 
-        <h1>Приезжаете к своему времени<br>и уезжаете <span class="hl">без очереди</span></h1>
+        <h1>Запишитесь в автосервис<br><span class="hl">на удобное время</span></h1>
 
         <p class="hero-sub">
-          Записываетесь в приложении или по телефону — и пост ждёт именно вас.
+          Выберите услугу и адрес в приложении или позвоните нам.
           {{ company.WORKING_HOURS }}.
         </p>
 
@@ -162,7 +162,7 @@ Mobbin): живой экран продаёт приложение лучше с
         <span class="shot-code"><small>Код на посту</small><b>KX7P2M</b></span>
       </div>
       <h3><span class="how-n">3</span>Приезжаете к своему времени</h3>
-      <p>Пост ждёт вас. Код записи назовёте мастеру.</p>
+      <p>Проверьте статус записи в приложении. Если требуется подтверждение, дождитесь звонка мастера.</p>
     </li>
   </ol>
 
@@ -218,7 +218,7 @@ Mobbin): живой экран продаёт приложение лучше с
             {% if point.workdays %}По графику{% else %}Ежедневно{% endif %}, {{ point.opens_at|time:"H:i" }}–{{ point.closes_at|time:"H:i" }}
             · {{ point.posts_count }} {{ point.posts_count|ru_plural:"пост,поста,постов" }}
           </p>
-          {% if point.phone %}<a class="address-phone" href="tel:{{ company.PHONE|tel_href }}">{{ company.PHONE }}</a>{% endif %}
+          {% with phone=point.phone|default:company.PHONE %}<a class="address-phone" href="tel:{{ phone|tel_href }}">{{ phone }}</a>{% endwith %}
         </div>
       </article>
     {% empty %}
@@ -279,13 +279,13 @@ Mobbin): живой экран продаёт приложение лучше с
     <details>
       <summary>Не знаю, какую услугу выбрать</summary>
       <div class="faq-answer"><div>
-        <p>В приложении воспользуйтесь помощью с выбором или, если доступно, выберите «Подберите на месте» — мастер позвонит и поможет выбрать: в рабочее время в течение 30 минут, вне рабочих часов — утром. Или позвоните нам сами: <a href="tel:{{ company.PHONE|tel_href }}">{{ company.PHONE }}</a>.</p>
+        <p>В приложении воспользуйтесь помощью с выбором или, если доступно, выберите «Подберите на месте» — мастер свяжется с вами для уточнения работ. Или позвоните нам сами: <a href="tel:{{ company.PHONE|tel_href }}">{{ company.PHONE }}</a>.</p>
       </div></div>
     </details>
     <details>
       <summary>Можно приехать без записи?</summary>
       <div class="faq-answer"><div>
-        <p>Можно, но придётся ждать свободный пост. По записи вас примут в назначенное время — это и есть смысл записи.</p>
+        <p>Приём без записи зависит от загрузки постов. Уточните свободное время по телефону.</p>
       </div></div>
     </details>
     <details>
@@ -297,7 +297,7 @@ Mobbin): живой экран продаёт приложение лучше с
     <details>
       <summary>Опаздываю — что делать?</summary>
       <div class="faq-answer"><div>
-        <p>Позвоните на адрес — постараемся подвинуть. Если не предупредить, пост через какое-то время отдадут следующему.</p>
+        <p>Позвоните в выбранный сервис. Мастер уточнит, можно ли сохранить запись или перенести её на другое время.</p>
       </div></div>
     </details>
     <details>

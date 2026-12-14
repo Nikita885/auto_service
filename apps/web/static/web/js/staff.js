@@ -1273,6 +1273,19 @@
 
     const name = el("input", { id: "svc-name", value: isNew ? "" : service.name, maxlength: "160", placeholder: "Например: Шиномонтаж R16" });
     const price = el("input", { id: "svc-price", type: "number", min: "0", step: "0.01", inputmode: "decimal", value: isNew ? "" : Number(service.price).toFixed(2) });
+    const minimum = Number(service?.material_price || 0);
+    const material = el("input", { id: "svc-revised-material", type: "number", min: "0",
+      step: "0.01", inputmode: "decimal", required: true });
+    const revision = formField(material.id, "Новая сумма материалов, ₽", material);
+    revision.hidden = true;
+    price.oninput = () => {
+      revision.hidden = !(price.valueAsNumber >= 0 && price.valueAsNumber < minimum);
+      material.value = "";
+      material.max = price.value;
+      price.setCustomValidity(revision.hidden ? "" :
+        "Сейчас на материалы приходится " + fmt.money(minimum) + ". Уточните сумму материалов или увеличьте цену.");
+    };
+    material.oninput = () => price.setCustomValidity("");
     const minutes = el("input", { id: "svc-minutes", type: "number", min: "0", max: "720", step: "5", value: String(service?.duration_minutes || 0) });
     const buffer = el("input", { id: "svc-buffer", type: "number", min: "0", max: "120", step: "5", value: String(service?.buffer_minutes || 0) });
     const [onlineField, online] = checkField("svc-online", "Можно записаться онлайн на точное время", isNew ? true : service.online_bookable !== false);
@@ -1292,6 +1305,7 @@
     const body = el("div", { class: "form-grid" }, [
       formField("svc-name", "Название", name, "field-wide"),
       formField("svc-price", "Цена, ₽ — её называете клиенту", price),
+      revision,
       formField("svc-minutes", "Время работы, мин (0 — онлайн-запись закрыта)", minutes),
       formField("svc-buffer", "Запас времени, мин", buffer), onlineField,
       formField("svc-description", "Описание", description),
@@ -1308,6 +1322,8 @@
     cancel.onclick = dlg.close;
     save.onclick = async () => {
       if (!name.value.trim() || price.value === "") { toast("Укажите название и цену.", "error"); return; }
+      if (!price.reportValidity() || !minutes.reportValidity() || !buffer.reportValidity()) return;
+      if (!revision.hidden && !material.reportValidity()) return;
       const payload = {
         name: name.value.trim(), description: description.value.trim(),
         price: Number(price.value).toFixed(2),
@@ -1316,8 +1332,9 @@
         is_active: active.checked, sort_order: Math.max(0, Math.floor(Number(order.value) || 0)),
       };
       if (isNew) payload.category = category.id;
+      if (!revision.hidden) payload.material_price = Number(material.value).toFixed(2);
       save.disabled = true;
-      const ok = await guard(() => isNew ? api.post("/master/services/", payload) : patchService(service, payload));
+      const ok = isNew ? await guard(() => api.post("/master/services/", payload)) : await patchService(service, payload);
       save.disabled = false;
       if (!ok) return;
       dlg.close();

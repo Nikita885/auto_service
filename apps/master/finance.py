@@ -44,7 +44,8 @@ def _weights(line, names):
 
 def _movement_rows(order, lines, movement, names, original_movement_count):
     kinds = {line["kind"] for line in lines}
-    kind = {"stock": "material", "work": "work"}.get(next(iter(kinds))) if len(kinds) == 1 else None
+    kind = ("material" if kinds and kinds <= {"stock", "material"}
+            else "work" if kinds == {"work"} else None)
     line = lines[0] if len(lines) == 1 else None
     weights, rewards = _weights(line, names)
     revenue = _allocate(Decimal(movement["revenue"]), weights)
@@ -62,7 +63,7 @@ def _movement_rows(order, lines, movement, names, original_movement_count):
     )
     original = movement["registrar"] == order["ref"]
     keys = set(weights)
-    reward_known = kind == "stock" or bool(
+    reward_known = bool(
         original and original_movement_count == 1 and line and line.get("performers")
     )
     if reward_known and kind == "work":
@@ -80,7 +81,7 @@ def _movement_rows(order, lines, movement, names, original_movement_count):
             "price": line["price"] if line else None,
             "revenue": sales, "cost": expense, "gross": gross,
             "reward": rewards.get(key, ZERO) if reward_known else None,
-            # Native 1C cost for works already includes accrued labor.
+            # Do not deduct labor twice. Verify inclusion against the native register.
             "after_reward": gross if reward_known and kind in {"work", "material"} else None,
         }
 
@@ -106,9 +107,13 @@ def collect(period, point=None, employee=None):
             continue
         source_lines = defaultdict(list)
         for line in order.get("composition", []):
-            if line["kind"] in {"work", "stock"} and line["ref"]:
+            # Classify only actual movements. Never add amounts from composition.
+            if line["kind"] in {"work", "stock", "material"} and line["ref"]:
                 source_lines[line["ref"]].append(line)
-        movements = order.get("movements", [])
+        # A reversal may have its own registrar. Only disregard the unposted
+        # document's own sales, not separate posted corrections or returns.
+        movements = [m for m in order.get("movements", [])
+                     if order.get("posted") or m["registrar"] != order["ref"]]
         movement_counts = defaultdict(int)
         for movement in movements:
             if movement["registrar"] == order["ref"]:
@@ -144,6 +149,7 @@ def collect(period, point=None, employee=None):
             "label": LABELS[kind], "totals": _totals(category) if rows else dict.fromkeys(METRICS),
             "by_employee": {
                 key: _totals([row for row in category if row["employee"] == key])
+                if rows else dict.fromkeys(METRICS)
                 for key in names if employee is None or key == employee
             },
         })

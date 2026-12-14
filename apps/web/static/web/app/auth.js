@@ -183,6 +183,7 @@ export function Auth({ onSignedIn }) {
   }
 
   function changeNumber() {
+    setPhoneConsent(false);
     setStep("phone");
     setCode("");
     setSession("");
@@ -195,13 +196,17 @@ export function Auth({ onSignedIn }) {
     content = html`
       <div class="auth-copy">
         <h1>Вход по номеру</h1>
-        <p class="muted">Пароль не нужен — подтвердим номер звонком.</p>
+        <p class="muted">Подтвердите номер звонком или кодом из SMS.</p>
       </div>
       <form class="stack" onSubmit=${(e) => { e.preventDefault(); requestCode(null); }}>
         <div class="field">
           <label for="phone">Телефон</label>
           <input id="phone" class="phone-input" type="tel" inputmode="tel" autocomplete="tel" value=${phone}
-            onInput=${(e) => setPhone(formatPhone(e.target.value))} />
+            onInput=${(e) => {
+              const next = formatPhone(e.target.value);
+              if (next !== phone) setPhoneConsent(false);
+              setPhone(next);
+            }} />
         </div>
         <div class="privacy-note">
           <label class="check" for="phone-consent"><input id="phone-consent" name="phone_consent" type="checkbox"
@@ -224,7 +229,7 @@ export function Auth({ onSignedIn }) {
       <div class="auth-copy">
         <h1>Позвоните нам</h1>
         <p class="muted">С номера ${phone} позвоните на номер ниже — можно сбросить, как пойдут гудки.
-          Звонок бесплатный, код вводить не нужно.</p>
+          Код вводить не нужно.</p>
       </div>
       <div class="stack">
         <a class="btn btn-primary btn-block btn-lg" href=${"tel:" + numberToCall}>

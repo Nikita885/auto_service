@@ -3,13 +3,13 @@
 Тесты асинхронные: `WebsocketCommunicator` живёт в цикле событий, и
 загнать его в синхронный тест мостом `async_to_sync` не выходит — цикл
 отменяет ожидание. Обращения к базе внутри теста, наоборот, синхронные,
-поэтому идут через `sync_to_async`.
+поэтому идут через `database_sync_to_async`.
 """
 
 from __future__ import annotations
 
 import pytest
-from asgiref.sync import sync_to_async
+from channels.db import database_sync_to_async
 from channels.layers import get_channel_layer
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
@@ -64,7 +64,7 @@ async def test_master_connects_and_gets_his_points(master_user, point, second_po
 
 
 async def test_master_with_point_sees_only_his_point(master_user, point, second_point):
-    await sync_to_async(master_user.service_points.add)(point)
+    await database_sync_to_async(master_user.service_points.add)(point)
 
     communicator, _ = await connect(master_user)
     message = await hello(communicator)
@@ -85,7 +85,7 @@ async def test_blocked_master_cannot_receive_new_events(master_user, point):
     communicator, connected = await connect(master_user)
     assert connected
     await hello(communicator)
-    await sync_to_async(User.objects.filter(pk=master_user.pk).update)(is_active=False)
+    await database_sync_to_async(User.objects.filter(pk=master_user.pk).update)(is_active=False)
     await get_channel_layer().group_send(events.point_group(point.pk), {
         "type": "stream.event", "event": "booking.created", "payload": {"booking_id": "test"},
     })
@@ -99,7 +99,7 @@ async def test_new_booking_reaches_the_master(master_user, client_user, ready_dr
     communicator, _ = await connect(master_user)
     await hello(communicator)
 
-    booking = await sync_to_async(draft_service.confirm)(client_user, ready_draft.pk)
+    booking = await database_sync_to_async(draft_service.confirm)(client_user, ready_draft.pk)
 
     # Подтверждение шлёт два события: закрытие черновика и создание записи.
     seen = [await communicator.receive_json_from(timeout=3) for _ in range(2)]
@@ -112,12 +112,12 @@ async def test_new_booking_reaches_the_master(master_user, client_user, ready_dr
 
 
 async def test_cancel_by_client_reaches_the_master(master_user, client_user, ready_draft):
-    booking = await sync_to_async(draft_service.confirm)(client_user, ready_draft.pk)
+    booking = await database_sync_to_async(draft_service.confirm)(client_user, ready_draft.pk)
 
     communicator, _ = await connect(master_user)
     await hello(communicator)
 
-    await sync_to_async(booking_service.cancel_by_client)(
+    await database_sync_to_async(booking_service.cancel_by_client)(
         client_user, booking.pk, reason="Передумал"
     )
     message = await communicator.receive_json_from(timeout=3)
@@ -131,12 +131,12 @@ async def test_master_of_another_point_hears_nothing(
     master_user, client_user, ready_draft, second_point
 ):
     """Чужая точка — чужие записи: сигнал туда не уходит."""
-    await sync_to_async(master_user.service_points.add)(second_point)
+    await database_sync_to_async(master_user.service_points.add)(second_point)
 
     communicator, _ = await connect(master_user)
     await hello(communicator)
 
-    await sync_to_async(draft_service.confirm)(client_user, ready_draft.pk)
+    await database_sync_to_async(draft_service.confirm)(client_user, ready_draft.pk)
 
     assert await communicator.receive_nothing(timeout=0.5) is True
     await communicator.disconnect()
@@ -147,7 +147,7 @@ async def test_draft_without_point_is_not_broadcast(master_user, client_user):
     communicator, _ = await connect(master_user)
     await hello(communicator)
 
-    await sync_to_async(draft_service.start_draft)(client_user)
+    await database_sync_to_async(draft_service.start_draft)(client_user)
 
     assert await communicator.receive_nothing(timeout=0.5) is True
     await communicator.disconnect()
@@ -158,8 +158,8 @@ async def test_draft_with_point_is_broadcast(master_user, client_user, point, st
     communicator, _ = await connect(master_user)
     await hello(communicator)
 
-    draft = await sync_to_async(draft_service.start_draft)(client_user)
-    await sync_to_async(draft_service.select_point)(client_user, draft.pk, point.pk)
+    draft = await database_sync_to_async(draft_service.start_draft)(client_user)
+    await database_sync_to_async(draft_service.select_point)(client_user, draft.pk, point.pk)
     message = await communicator.receive_json_from(timeout=3)
 
     assert message["event"] == events.DRAFT_UPDATED
@@ -174,7 +174,7 @@ async def test_signal_carries_no_personal_data(master_user, client_user, ready_d
     communicator, _ = await connect(master_user)
     await hello(communicator)
 
-    await sync_to_async(draft_service.confirm)(client_user, ready_draft.pk)
+    await database_sync_to_async(draft_service.confirm)(client_user, ready_draft.pk)
     payloads = [(await communicator.receive_json_from(timeout=3))["payload"] for _ in range(2)]
 
     for payload in payloads:
@@ -188,7 +188,7 @@ async def test_client_channel_still_gets_full_state(client_user, ready_draft):
     layer = get_channel_layer()
     await layer.group_add(events.user_group(client_user.id), "test-client-channel")
 
-    await sync_to_async(draft_service.cancel_draft)(client_user, ready_draft.pk)
+    await database_sync_to_async(draft_service.cancel_draft)(client_user, ready_draft.pk)
     message = await layer.receive("test-client-channel")
 
     assert message["event"] == events.DRAFT_CLOSED

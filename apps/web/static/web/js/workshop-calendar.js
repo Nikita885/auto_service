@@ -298,10 +298,10 @@
     const first = mode === "week" ? monday(date) : date;
     const days = Array.from({length:mode === "week" ? 7 : 1}, (_,i) => addDays(first,i));
     $("#cal-period").textContent = mode === "week" ? `${dayLabel(first)} — ${dayLabel(days[6])}` : new Intl.DateTimeFormat("ru-RU",{weekday:"long",day:"numeric",month:"long",timeZone:"UTC"}).format(new Date(first+"T12:00Z"));
-    $("#cal-point-label").textContent=data.point.name+" · "+data.point.address;
+    $("#cal-point-label").textContent=[data.point.name,data.point.address].filter(Boolean).join(" · ");
     $(".workshop-calendar").classList.toggle("is-week",mode === "week");
     document.querySelectorAll("[data-calendar-mode]").forEach(field=>field.setAttribute("aria-pressed",String(field.dataset.calendarMode===mode)));
-    const brand=$("#cal-brand-point");if(brand)brand.textContent="Мастерская · "+(data.point.address || data.point.name);
+    const brand=$("#cal-brand-point");if(brand)brand.textContent=["Мастерская",data.point.address || data.point.name].filter(Boolean).join(" · ");
     $(".dispatch-date").classList.toggle("is-today",date===localDay(new Date()));
     const opens = minutes(data.point.opens_at), closes = minutes(data.point.closes_at);
     const step = data.point.calendar_step_minutes, count = Math.ceil((closes-opens)/step);
@@ -345,15 +345,23 @@
           };
           cell.onclick = () => { if (!dragging && !busy) chooseCell(cell); };
           cell.onkeydown = event => {
-            if (event.shiftKey && ["ArrowDown","ArrowUp"].includes(event.key)) {
-              event.preventDefault();
-              const stride = event.key === "ArrowDown" ? step : -step;
-              let next = minute + stride;
-              while (overlapsBreak(next, next + step)) next += stride;
-              const target = column.querySelector(`[data-minute="${next}"]`);
-              dragging = {post,day,from:selected?.kind === "range"?selected.from:minute};
-              chooseCell(target,true); dragging=null; target?.focus();
+            if (busy || !["ArrowDown","ArrowUp"].includes(event.key)) return;
+            event.preventDefault();
+            const stride = event.key === "ArrowDown" ? step : -step;
+            let next = minute + stride;
+            while (next >= opens && next < closes && !canSelect(post, day, next, next + step)) next += stride;
+            const target = column.querySelector(`[data-minute="${next}"]`);
+            if (!target || target.disabled) return;
+            if (event.shiftKey) {
+              const same = selected?.kind === "range" && selected.post === post && selected.day === day;
+              const anchor = same && selected.from === minute ? selected.to - step
+                : same && selected.to === minute + step ? selected.from : minute;
+              if (!canSelect(post, day, Math.min(anchor, next), Math.max(anchor, next) + step)) return;
+              dragging = { post, day, from: anchor };
+              chooseCell(target, true);
+              dragging = null;
             }
+            target.focus();
           };
           column.append(cell);
         }

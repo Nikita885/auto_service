@@ -5,6 +5,7 @@ from config.settings.base import *  # noqa: F401,F403
 from config.settings.base import OTP, REST_FRAMEWORK, SECRET_KEY, env
 
 DEBUG = False
+REVIEW_DEMO_ENABLED = False
 
 # Ключ из репозитория подписывает JWT — с ним любой выписывает себе токен
 # администратора. Это не «замечание в аудите», а открытая система, поэтому

@@ -138,7 +138,8 @@ def _check_price(price, material_price) -> None:
     """
     if material_price is not None and price is not None and material_price > price:
         raise ValidationError(
-            "Материал не может стоить больше услуги", code="material_above_price"
+            f"Цена услуги не может быть ниже суммы материалов ({material_price:.2f} ₽).",
+            code="material_above_price",
         )
 
 
@@ -166,9 +167,6 @@ def update_service(staff, service_id, **fields) -> Service:
     приход.
     """
     service = get_service(staff, service_id, lock=True)
-    if "price" in fields and "material_price" not in fields:
-        # Единая цена на сайте; детализация старых чеков остаётся историей.
-        fields["material_price"] = min(service.material_price, fields["price"])
     if service.onec_source_id:
         source = service.onec_source
         if "name" in fields and fields["name"] != service.name:

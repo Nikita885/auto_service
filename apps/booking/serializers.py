@@ -165,7 +165,7 @@ class BookingSerializer(serializers.ModelSerializer):
 
     confirmation_required = serializers.SerializerMethodField()
 
-    def get_confirmation_required(self, obj):
+    def get_confirmation_required(self, obj) -> bool:
         return bool(obj.status == "pending" and obj.service_point.call_confirmation_required
                     and not obj.confirmed_at)
 
