@@ -16,10 +16,10 @@ HELPERS = (
 
 def generate(output: Path) -> Path:
     old = (SOURCE.parent / "exchange_object.bsl").read_text(encoding="utf-8-sig")
-    parts = [
-        (SOURCE / name).read_text(encoding="utf-8-sig")
-        for name in ("http.bsl", "catalogs.bsl", "identity.bsl", "employees.bsl", "posts.bsl", "orders.bsl")
-    ]
+    modules = (
+        "http.bsl", "catalogs.bsl", "identity.bsl", "employees.bsl", "posts.bsl", "orders.bsl",
+    )
+    parts = [(SOURCE / name).read_text(encoding="utf-8-sig") for name in modules]
     for name in HELPERS:
         matches = list(re.finditer(
             rf"^(?:Функция|Процедура) {name}\([^\n]*\).*?^Конец(?:Функции|Процедуры)",

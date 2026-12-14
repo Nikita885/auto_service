@@ -519,7 +519,10 @@ COMPANY = {
     "LEGAL_NAME": env("COMPANY_LEGAL_NAME", default="ИП Жизнин Данил Викторович"),
     "INN": env("COMPANY_INN", default="744516225352"),
     "OGRN": env("COMPANY_OGRN", default="316745600206946"),
-    "LEGAL_ADDRESS": env("COMPANY_LEGAL_ADDRESS", default="455000, Челябинская обл., г. Магнитогорск, ул. Первомайска, 6-8"),
+    "LEGAL_ADDRESS": env(
+        "COMPANY_LEGAL_ADDRESS",
+        default="455000, Челябинская обл., г. Магнитогорск, ул. Первомайска, 6-8",
+    ),
 }
 
 PRIVACY_POLICY_APPROVED = env.bool("PRIVACY_POLICY_APPROVED", default=False)
