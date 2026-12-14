@@ -201,10 +201,12 @@ def select_point(user, draft_id, service_point_id) -> BookingDraft:
     draft.oil = None
     draft.oil_on_site = False
     draft.slot_start = None
+    draft.held_until = None
+    draft.post_number = None
     draft.step = DraftStep.POINT_SELECTED
     return _touch(
         draft, "service_point", "service_category", "service", "on_site",
-        "oil", "oil_on_site", "slot_start",
+        "oil", "oil_on_site", "slot_start", "held_until", "post_number",
     )
 
 
@@ -246,7 +248,20 @@ def select_service(
     услугу уже после выбора времени, время остаётся за ним.
     """
     draft = _lock_draft(user, draft_id)
-    _require_reached(draft, DraftStep.CATEGORY_SELECTED)
+    flat = settings.BOOKING.get("FLAT_SERVICES", False)
+    if flat:
+        from apps.onec.services.public_catalog import visible_choices
+        _require_reached(draft, DraftStep.POINT_SELECTED)
+        if on_site:
+            raise ValidationError("Выберите одну из основных услуг", code="service_required")
+        chosen = stock_service.get_available_service(
+            draft.service_point, service_id, exclude_draft_id=draft.pk,
+        )
+        if not visible_choices().filter(pk=chosen.booking_choice_id).exists():
+            raise ValidationError("Услуга недоступна для записи", code="service_not_published")
+        draft.service_category = chosen.category
+    else:
+        _require_reached(draft, DraftStep.CATEGORY_SELECTED)
 
     if on_site:
         if not draft.service_category.allow_on_site:
@@ -273,10 +288,15 @@ def select_service(
     # Время могло быть выбрано раньше — например, клиент вернулся сменить
     # категорию. Тогда шаг сразу «время выбрано»: заставлять выбирать его
     # заново незачем, оно всё это время за клиентом и держится.
+    if draft.service_point.split_posts:
+        draft.slot_start = None
+        draft.held_until = None
+        draft.post_number = None
     draft.step = (
         DraftStep.SLOT_SELECTED if draft.slot_start else DraftStep.SERVICE_SELECTED
     )
-    return _touch(draft, "service", "on_site", "oil", "oil_on_site")
+    return _touch(draft, "service_category", "service", "on_site", "oil", "oil_on_site",
+                  "slot_start", "held_until", "post_number")
 
 
 @transaction.atomic
@@ -325,13 +345,15 @@ def select_slot(user, draft_id, start_at: datetime) -> BookingDraft:
     # Блокируем точку: параллельные выборы одного слота выстраиваются в очередь.
     ServicePoint.objects.select_for_update().get(pk=draft.service_point_id)
 
-    slot_start, _ = slots_service.validate_slot(
-        draft.service_point, start_at, exclude_draft_id=draft.pk
+    slot_start, slot_end = slots_service.validate_slot(
+        draft.service_point, start_at, exclude_draft_id=draft.pk, service=draft.service,
     )
 
     draft.slot_start = slot_start
+    draft.held_until = slot_end
+    draft.post_number = 1 if draft.service_point.split_posts else None
     draft.step = DraftStep.SLOT_SELECTED
-    return _touch(draft, "slot_start")
+    return _touch(draft, "slot_start", "held_until", "post_number")
 
 
 @transaction.atomic
@@ -358,7 +380,7 @@ def confirm(user, draft_id, *, comment: str = "", car_id=None) -> Booking:
     point = ServicePoint.objects.select_for_update().get(pk=draft.service_point_id)
 
     _, end_at = slots_service.validate_slot(
-        point, draft.slot_start, exclude_draft_id=draft.pk
+        point, draft.slot_start, exclude_draft_id=draft.pk, service=draft.service,
     )
     services = (
         [stock_service.get_available_service(
@@ -388,6 +410,7 @@ def confirm(user, draft_id, *, comment: str = "", car_id=None) -> Booking:
         on_site=draft.on_site,
         start_at=draft.slot_start,
         end_at=end_at,
+        post_number=1 if point.split_posts else None,
         client_name=user.full_name,
         car=car,
         car_model=car_model,

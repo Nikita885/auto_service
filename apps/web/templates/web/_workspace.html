@@ -1,26 +1,68 @@
 {% comment %}
-Рабочее место сотрудника — общее для мастера и администратора: вкладки
-«Записи», «Кому позвонить» и «Услуги», у администратора ещё «Метрики»
-(панель метрик лежит в admin.html, здесь только кнопка вкладки).
-
-Всё, что мастер делает за смену, — на одном экране без прокрутки к
-фильтрам: дата и фильтры в одной строке, сводка — полосой над таблицей,
-«записываются сейчас» — колонкой справа, а не отдельным разделом внизу.
+Общее рабочее место мастера и администратора. Диспетчерский календарь,
+записи, клиенты, каталог и настройки используют реальные API.
+Метрики доступны администратору; панель метрик лежит в admin.html.
 {% endcomment %}
 
 <div class="ws-tabs tabs" role="tablist">
-  <button class="tab" type="button" role="tab" data-tab="shift" aria-selected="true">Записи</button>
-  <button class="tab" type="button" role="tab" data-tab="calls" aria-selected="false">
-    Кому позвонить <span class="badge badge-warn" id="calls-count" hidden></span>
-  </button>
+  <button class="tab" type="button" role="tab" data-tab="shift" aria-selected="true">Календарь</button>
+  <button class="tab" type="button" role="tab" data-tab="clients" aria-selected="false">Записи</button>
+  <button class="tab" type="button" role="tab" data-tab="people" aria-selected="false">Клиенты</button>
   <button class="tab" type="button" role="tab" data-tab="services" aria-selected="false">Услуги</button>
+  <button class="tab" type="button" role="tab" data-tab="settings" aria-selected="false">Настройки</button>
+  <button class="tab" type="button" role="tab" data-tab="exchange" aria-selected="false">Обмен с 1С</button>
+  <button class="tab" type="button" role="tab" data-tab="finance" aria-selected="false" hidden>Финансы 1С</button>
   {% if with_metrics %}
   <button class="tab" type="button" role="tab" data-tab="metrics" aria-selected="false">Метрики</button>
   {% endif %}
 </div>
+<div data-panel="finance" hidden>
+  <section class="card workshop-settings">
+    <h2>Финансы 1С</h2>
+    <form id="finance-form" class="toolbar">
+      <label>С <input name="date_from" type="date"></label>
+      <label>По <input name="date_to" type="date"></label>
+      <label>Точка <select name="service_point"><option value="">Все точки</option></select></label>
+      <label>Исполнитель <select name="employee"><option value="">Все исполнители</option></select></label>
+      <button class="btn btn-primary" type="submit">Показать</button>
+      <button class="btn" type="button" id="finance-export">Excel</button>
+    </form>
+    <div class="toolbar" aria-label="Быстрые периоды">
+      <button class="btn" type="button" data-finance-days="7">7 дней</button>
+      <button class="btn" type="button" data-finance-days="30">30 дней</button>
+      <button class="btn" type="button" data-finance-days="90">90 дней</button>
+    </div>
+    <p class="hint">Период по местным датам движений «Продажи». В себестоимость работ 1С уже входят начисления и связанные материалы.</p>
+    <p id="finance-status" class="hint" role="status"></p>
+    <div id="finance-output"></div>
+  </section>
+</div>
+<div data-panel="settings" hidden>
+  <section class="card workshop-settings">
+    <h2>Режим работы</h2><p id="hours-point-name" class="hint"></p>
+    <p class="hint">Точка выбирается в календаре записей. Существующие записи не переносятся автоматически.</p>
+    {% if with_metrics %}<p><a class="btn" href="/admin/">Услуги приложения и администрирование</a></p>{% endif %}
+    <div id="hours-form" class="form-grid"></div>
+  </section>
+</div>
 
+<div data-panel="people" hidden>
+  <h1>Клиенты</h1><p class="hint">Найдите клиента по номеру телефона или последним четырём цифрам.</p>
+  <div class="toolbar"><input id="people-query" type="search" inputmode="tel" placeholder="Телефон или последние 4 цифры" aria-label="Поиск клиента"><button class="btn" id="people-find" type="button">Найти клиента</button></div>
+  <div id="people-results" class="dispatch-client-results" aria-live="polite"></div>
+</div>
+<div data-panel="exchange" hidden>
+  <h1>Обмен с 1С</h1><p class="hint">Состояние записей выбранной точки за период календаря. Обновление читает состояние сайта.</p>
+  <button class="btn" id="exchange-refresh" type="button">Обновить состояние</button>
+  <div id="exchange-results" class="stack"></div>
+  <p class="hint">Резервы отдыха пока блокируют только календарь сайта. Работы, материалы и чеки ведутся в 1С. Конфликт версии требует сверки; принудительная перезапись здесь недоступна.</p>
+</div>
 <!-- ------------------------------------------------------------ записи -->
 <div data-panel="shift">
+  {% include "web/_calendar.html" %}
+</div>
+<div data-panel="clients" hidden>
+  <h1>Записи</h1><p class="hint">Поиск по коду, имени, телефону или автомобилю. История отмен сохраняется.</p>
   <div class="toolbar">
     <div class="toolbar-date">
       <button class="icon-btn" id="day-prev" type="button" aria-label="Предыдущий день"></button>
@@ -40,7 +82,7 @@
     <input id="f-search" class="toolbar-grow" type="search" placeholder="Код, имя, телефон, госномер" aria-label="Поиск">
     <!-- Значком, а не словами: на 1280 px строка инструментов иначе
          переносится и уводит вниз индикатор связи. -->
-    <button class="icon-btn" id="btn-find-client" type="button" title="Клиент по номеру" aria-label="Клиент по номеру"></button>
+    <button class="icon-btn" id="btn-find-client" type="button" title="Найти клиента" aria-label="Найти клиента"></button>
     <button class="btn btn-primary" id="btn-walk-in" type="button">Записать клиента</button>
     <span class="badge" id="live-status" title="Связь с сервером">
       <span class="dot" id="live-dot"></span>
@@ -79,47 +121,32 @@
     </aside>
   </div>
 </div>
-
-<!-- ------------------------------------------------------ кому позвонить -->
-<!-- Очередь вычисляет сервер: самое срочное сверху. Смена дня остаётся
-     главным экраном, а сюда ведёт счётчик на вкладке и строка над сводкой. -->
-<div data-panel="calls" hidden>
-  <p class="hint panel-hint">Сверху — самое срочное: записи, где услугу ещё не выбрали, потом «перезвонить», опоздания, записи на завтра. Отметка звонка сразу видна всем мастерам точки.</p>
-  <div class="table-wrap">
-    <table class="table-cards">
-      <thead>
-        <tr>
-          <th>Когда</th>
-          <th>Клиент</th>
-          <th>Зачем</th>
-          <th>Последний звонок</th>
-          <th class="num"></th>
-        </tr>
-      </thead>
-      <tbody id="calls-rows"></tbody>
-    </table>
-  </div>
-</div>
-
 <!-- ------------------------------------------------------------- услуги -->
 <!-- Каталог у каждой точки свой: точка выбирается сверху, категории —
      колонкой слева, услуги выбранной категории — таблицей справа. -->
 <div data-panel="services" hidden>
   <div class="toolbar">
     <select id="s-point" aria-label="Точка"></select>
-    <input id="s-search" class="toolbar-grow" type="search" placeholder="Название услуги" aria-label="Поиск услуги">
-    <label class="check"><input id="s-inactive" type="checkbox"> Показывать выключенные</label>
+    <input id="s-search" class="toolbar-grow" type="search" placeholder="Название или код 1С" aria-label="Поиск услуги">
+    <select id="s-state" aria-label="Состояние услуги">
+      <option value="all">Все услуги</option><option value="active">В работе</option><option value="inactive">Выключены</option>
+    </select>
+    <select id="s-source" aria-label="Источник услуги">
+      <option value="all">Все источники</option><option value="onec">Из 1С</option><option value="local">Без связи с 1С</option>
+    </select>
+    <button class="btn" id="s-refresh" type="button">Обновить</button>
     <button class="btn" id="btn-add-category" type="button">Новая категория</button>
     <button class="btn btn-primary" id="btn-add-service" type="button">Новая услуга</button>
   </div>
-  <p class="hint panel-hint">Выключенная услуга сразу пропадает у клиента, уже созданные записи не меняются. Остаток — сколько есть сейчас: меняйте после прихода или пересчёта, сохраняется сразу.</p>
+  <p class="hint panel-hint" id="s-sync" role="status"></p>
+  <p class="hint panel-hint">Выключенные услуги остаются в списке. Новые из 1С приходят выключенными. Публикация для клиентов — в админке «Услуги приложения».</p>
 
   <div class="catalog-grid">
     <aside class="card side-card">
       <div class="card-head">
         <div>
           <div class="card-title">Категории</div>
-          <div class="card-sub">В этом порядке их видит клиент</div>
+          <div class="card-sub">Внутренние группы мастерской</div>
         </div>
       </div>
       <div class="choice-row cat-list" id="s-categories" role="group" aria-label="Категории услуг"></div>
@@ -131,7 +158,7 @@
           <tr>
             <th>Услуга</th>
             <th class="num">Цена</th>
-            <th class="num">Из них материал</th>
+
             <th>Количество</th>
             <th>В работе</th>
             <th class="num"></th>

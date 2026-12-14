@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from apps.accounts.models import AccountDeletionRequest, OtpCode, User
+from apps.accounts.models import AccountDeletionRequest, OtpCode, PhoneConsent, User
 
 
 @admin.register(AccountDeletionRequest)
@@ -63,4 +63,17 @@ class OtpCodeAdmin(admin.ModelAdmin):
     readonly_fields = ("id", "phone", "code_hash", "expires_at", "used_at", "attempts")
 
     def has_add_permission(self, request) -> bool:
+        return False
+
+
+@admin.register(PhoneConsent)
+class PhoneConsentAdmin(admin.ModelAdmin):
+    list_display = ("phone", "version", "accepted_at")
+    search_fields = ("phone",)
+    readonly_fields = ("id", "phone", "version", "text", "accepted_at", "ip")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False

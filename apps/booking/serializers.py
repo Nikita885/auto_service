@@ -1,4 +1,5 @@
-from django.core.exceptions import ObjectDoesNotExist
+from decimal import Decimal
+
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -11,6 +12,7 @@ from apps.catalog.serializers import (
     ServiceSerializer,
 )
 from apps.garage.serializers import CarShortSerializer
+from apps.onec.services.order_snapshots import customer_orders, visible_composition
 
 
 class BookingDraftSerializer(serializers.ModelSerializer):
@@ -161,6 +163,12 @@ class BookingSerializer(serializers.ModelSerializer):
     он заплатил, и как он оплачен: это его чек, а не прайс.
     """
 
+    confirmation_required = serializers.SerializerMethodField()
+
+    def get_confirmation_required(self, obj):
+        return bool(obj.status == "pending" and obj.service_point.call_confirmation_required
+                    and not obj.confirmed_at)
+
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     service_point = ServicePointSerializer(read_only=True)
     can_cancel = serializers.BooleanField(
@@ -209,6 +217,9 @@ class BookingSerializer(serializers.ModelSerializer):
             "oil_on_site",
             "start_at",
             "end_at",
+            "visit_kind",
+            "confirmed_at",
+            "confirmation_required",
             "car",
             "car_model",
             "car_plate",
@@ -242,26 +253,46 @@ class BookingSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True))
     def get_final_price(self, obj: Booking) -> str | None:
-        return f"{obj.charged_price:.2f}" if self._completed(obj) else None
+        if not self._completed(obj):
+            return None
+        orders = customer_orders(obj)
+        if orders:
+            if any(order.get("total") is None for order in orders):
+                return None
+            return f"{sum(Decimal(order['total']) for order in orders):.2f}"
+        return f"{obj.charged_price:.2f}"
 
     @extend_schema_field(serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True))
     def get_paid_amount(self, obj: Booking) -> str | None:
-        return f"{obj.paid_amount:.2f}" if self._completed(obj) else None
+        if not self._completed(obj):
+            return None
+        order = getattr(obj, "workplace_order", None)
+        if order and order.state == "completed":
+            return f"{order.cash + order.card:.2f}"
+        if customer_orders(obj):
+            return None
+        return f"{obj.paid_amount:.2f}"
 
     @extend_schema_field(serializers.JSONField(allow_null=True))
     def get_service_report(self, obj: Booking):
         if not self._completed(obj):
             return None
-        try:
-            order = obj.workplace_order
-        except ObjectDoesNotExist:
-            return None
-        if order.state != "completed":
-            return None
+        order = getattr(obj, "workplace_order", None)
+        if not order or order.state != "completed":
+            documents = customer_orders(obj)
+            if not documents:
+                return None
+            lines = [line for document in documents for line in visible_composition(document)]
+            return {"lines": lines, "receipt": {
+                "number": documents[0].get("receipt_number") if len(documents) == 1 else None,
+            }}
         return {
             "order_number": order.order_number,
-            "lines": [{key: value for key, value in line.items() if key not in ("ref", "line_id")}
-                      for line in order.lines],
+            "lines": [
+                {key: line[key] for key in ("name", "kind", "quantity", "unit", "price", "amount")
+                 if key in line}
+                for line in order.lines
+            ],
             "total": str(order.total), "points": str(order.points),
             "cash": str(order.cash), "card": str(order.card),
             "recommendations": order.recommendations, "receipt": order.receipt,

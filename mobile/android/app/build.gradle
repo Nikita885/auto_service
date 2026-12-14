@@ -20,8 +20,8 @@ android {
 
         // versionCode обязан расти при каждой загрузке в Play Console.
         // 2 — оболочка над веб-приложением вместо нативных экранов.
-        versionCode 3
-        versionName "2.1.0"
+        versionCode 4
+        versionName "2.1.1"
 
         resConfigs "ru"
     }
@@ -56,7 +56,7 @@ android {
             // 10.0.2.2: так эмулятор видит localhost хост-машины. Оболочка
             // открывает `<адрес>/app/`.
             //
-            //   боевой сервер:         -PDEBUG_API_URL=https://moi-servis.ru/
+            //   боевой сервер:         -PDEBUG_API_URL=https://mautoservice.ru/
             //   телефон в той же сети: -PDEBUG_API_URL=http://192.168.1.10:8000/
             //
             // Менять код ради смены адреса не нужно: иначе правка однажды
@@ -82,7 +82,7 @@ android {
             // Боевой домен, только https. Именно основной, а не редиректящий:
             // оболочка пускает к мосту только свой домен, и после 301 на
             // основной страница оказалась бы «чужой».
-            buildConfigField "String", "SITE_URL", '"https://moi-servis.ru/"'
+            buildConfigField "String", "SITE_URL", '"https://mautoservice.ru/"'
         }
     }
 

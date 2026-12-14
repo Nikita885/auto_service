@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -54,6 +55,7 @@ class OneCStateSerializer(serializers.Serializer):
     receipt_number = serializers.CharField()
     paid_at = serializers.DateTimeField(allow_null=True)
     last_error = serializers.CharField()
+    delivery = serializers.CharField(default="pending", read_only=True)
 
 
 class MasterBookingSerializer(serializers.ModelSerializer):
@@ -62,6 +64,15 @@ class MasterBookingSerializer(serializers.ModelSerializer):
     Здесь телефон отдаётся полностью — мастеру нужно позвонить клиенту,
     если тот опаздывает.
     """
+
+    checkout_state = serializers.CharField(
+        source="workplace_order.state", read_only=True, default="",
+    )
+    confirmation_required = serializers.SerializerMethodField()
+
+    def get_confirmation_required(self, obj) -> bool:
+        return bool(obj.status == "pending" and obj.service_point.call_confirmation_required
+                    and not obj.confirmed_at)
 
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     version = serializers.DateTimeField(source="updated_at", read_only=True)
@@ -77,7 +88,7 @@ class MasterBookingSerializer(serializers.ModelSerializer):
         help_text="Итог к оплате: правка мастера при расчёте или цена брони",
     )
     needs_service = serializers.SerializerMethodField(
-        help_text="Клиент просил подобрать услугу на месте: перезвонить и выбрать (set-service)"
+        help_text="В старой записи услуга не выбрана: выбрать перед выполнением (set-service)"
     )
     needs_oil = serializers.SerializerMethodField(
         help_text="То же, что needs_service. Устарело: останется, пока обновляются панели"
@@ -108,6 +119,13 @@ class MasterBookingSerializer(serializers.ModelSerializer):
             "service_point_name",
             "start_at",
             "end_at",
+            "post_number",
+            "visit_kind",
+            "actual_started_at",
+            "released_at",
+            "confirmed_at",
+            "confirmation_required",
+            "checkout_state",
             "local_time",
             "user",
             "client_name",
@@ -141,7 +159,12 @@ class MasterBookingSerializer(serializers.ModelSerializer):
             sync = obj.onec_sync
         except ObjectDoesNotExist:
             return None
-        return OneCStateSerializer(sync).data
+        data = OneCStateSerializer(sync).data
+        data["delivery"] = "error" if sync.last_error else (
+            "confirmed" if sync.direct_confirmed_version
+            and sync.direct_confirmed_version >= obj.updated_at else "pending"
+        )
+        return data
 
     @extend_schema_field(BookingPointsPreviewSerializer(allow_null=True))
     def get_client_points(self, obj: Booking):
@@ -285,6 +308,13 @@ class MasterBookingCreateSerializer(serializers.Serializer):
         help_text="Машина клиента из /master/walk-in/lookup/. Иначе car_model и car_plate.",
     )
     service_point = serializers.UUIDField()
+    post_number = serializers.IntegerField(min_value=1, max_value=20, required=False, default=None,
+                                            allow_null=True)
+    duration_minutes = serializers.IntegerField(min_value=5, max_value=1440, required=False,
+                                                default=None, allow_null=True)
+    visit_kind = serializers.ChoiceField(choices=("scheduled", "diagnostic"), default="scheduled")
+    car_model_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    reservation_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     service = serializers.UUIDField(
         required=False, allow_null=True, default=None,
         help_text="Услуга из /master/walk-in/services/.",
@@ -346,12 +376,39 @@ class MasterServiceSerializer(serializers.Serializer):
     """Услуга глазами мастера — с ценой, материалом и остатком."""
 
     id = serializers.UUIDField(read_only=True)
+    onec_code = serializers.CharField(source="onec_source.code", read_only=True, default="")
+    onec_name = serializers.CharField(source="onec_source.name", read_only=True, default="")
+    onec_managed = serializers.SerializerMethodField()
+    onec_deleted = serializers.SerializerMethodField()
+    client_visible = serializers.SerializerMethodField()
+
+    def get_onec_managed(self, obj):
+        return bool(obj.onec_source_id)
+
+    def get_onec_deleted(self, obj):
+        source = obj.onec_source
+        return bool(source and (source.deleted or source.is_group or source.suppressed
+                                or not source.available))
+
+    def get_client_visible(self, obj):
+        if obj.category.service_point.split_posts and (
+            not obj.online_bookable or not obj.duration_minutes
+        ):
+            return False
+        if not settings.BOOKING.get("FLAT_SERVICES", False):
+            return bool(obj.is_active and obj.category.is_active and not self.get_onec_deleted(obj))
+        choice = obj.booking_choice
+        return bool(obj.is_active and obj.category.is_active and choice and choice.is_active
+                    and not self.get_onec_deleted(obj))
     category = serializers.UUIDField(source="category_id", read_only=True)
     name = serializers.CharField(max_length=160)
     description = serializers.CharField(
         max_length=2000, required=False, allow_blank=True, default=""
     )
     price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal(0))
+    duration_minutes = serializers.IntegerField(min_value=0, max_value=720, default=0)
+    buffer_minutes = serializers.IntegerField(min_value=0, max_value=120, default=0)
+    online_bookable = serializers.BooleanField(default=True)
     material_price = serializers.DecimalField(
         max_digits=10, decimal_places=2, min_value=Decimal(0), required=False,
         default=Decimal(0),
@@ -375,7 +432,7 @@ class MasterServiceCategorySerializer(serializers.Serializer):
     is_active = serializers.BooleanField(default=True)
     allow_on_site = serializers.BooleanField(
         default=True,
-        help_text="Клиент сможет записаться, не выбрав услугу: мастер перезвонит.",
+        help_text="Служебная запись без выбранной услуги. Клиентам предлагаем позвонить самим.",
     )
     journal_kind = serializers.ChoiceField(
         choices=ServiceJournalKind.choices, default=ServiceJournalKind.OTHER,
@@ -391,6 +448,10 @@ class MasterServiceCategorySerializer(serializers.Serializer):
 class MasterPointShortSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
+    split_posts = serializers.BooleanField()
+    posts_count = serializers.IntegerField()
+    slot_minutes = serializers.IntegerField()
+    timezone = serializers.CharField()
 
 
 class MasterServiceCatalogSerializer(serializers.Serializer):
@@ -402,6 +463,7 @@ class MasterServiceCatalogSerializer(serializers.Serializer):
 
     points = MasterPointShortSerializer(many=True)
     categories = MasterServiceCategorySerializer(many=True)
+    service_sync = serializers.JSONField(read_only=True)
 
 
 class MasterCategoryUpdateSerializer(MasterServiceCategorySerializer):

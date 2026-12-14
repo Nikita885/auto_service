@@ -84,6 +84,11 @@ export function Profile() {
           <span class="list-body"><b>Конфиденциальность</b></span>
           <span class="chev" dangerouslySetInnerHTML=${svg("right", 18)}></span>
         </a>
+        <a class="list-row" href=${CONFIG.termsUrl} target="_blank" rel="noopener">
+          <span class="strip-ico" dangerouslySetInnerHTML=${svg("info")}></span>
+          <span class="list-body"><b>Пользовательское соглашение</b></span>
+          <span class="chev" dangerouslySetInnerHTML=${svg("right", 18)}></span>
+        </a>
         <button class="list-row is-danger" type="button" disabled=${user && Boolean(user.deletion_requested_at)} onClick=${requestDeletion}>
           <span class="strip-ico" dangerouslySetInnerHTML=${svg("x")}></span>
           <span class="list-body"><b>${user && user.deletion_requested_at ? "Запрос на удаление принят" : "Удалить аккаунт"}</b>

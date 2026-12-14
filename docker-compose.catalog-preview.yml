@@ -1,0 +1,21 @@
+# Add to the existing Compose project. No worker, beat, tunnel or public port.
+services:
+  catalog-preview:
+    image: autoservice-api:latest
+    env_file: .env
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.catalog_preview
+      POSTGRES_DB: autoservice_onec_test_20261127
+      POSTGRES_HOST: db
+      SENTRY_DSN: ""
+      BOOTSTRAP_DEMO: "false"
+    entrypoint: ["python", "manage.py"]
+    command: ["runserver", "0.0.0.0:8000", "--noreload", "--insecure"]
+    ports:
+      - "127.0.0.1:8001:8000"
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

@@ -212,13 +212,14 @@ function Ticket({ booking, onMove, onMore }) {
     <div class="ticket-main">
       <div class="ticket-head">
         <span class="kicker">${soon || "Ближайшая запись"}</span>
-        <span class=${"status " + cls}>${label}</span>
+        <span class=${"status " + cls}>${booking.confirmation_required ? "Ожидает звонка мастера" : label}</span>
       </div>
       <div class="ticket-when">
         <span class="ticket-day">${when.day}</span>
         <span class="ticket-time">${when.time}</span>
       </div>
       <div class="info-list">
+        ${booking.confirmation_required && html`<p class="hint">Время зарезервировано. Мастер позвонит, чтобы подтвердить услугу и время приезда.</p>`}
         <${InfoRow} icon="pin" label=${point.name}>${point.address}</${InfoRow}>
         ${booking.oil_on_site
           ? html`<${InfoRow} icon=${kindIcon(booking.category_kind)} label=${(booking.category_title || "Услуга") + ": подберём на месте"}>Мастер позвонит и поможет выбрать</${InfoRow}>`
@@ -289,12 +290,13 @@ function BookingSheet({ booking, onClose }) {
       <div class="card pad info-list">
         <${InfoRow} icon="pin" label=${point.name}>${point.address}</${InfoRow}>
         <${InfoRow} icon=${kindIcon(booking.category_kind)} label=${booking.category_title || "Услуга"}>${booking.service_title}</${InfoRow}>
+        ${booking.visit_kind === "diagnostic" && html`<p class="hint">Это время приёма автомобиля на диагностику. Срок ремонта мастер согласует после осмотра.</p>`}
         ${carLine(booking) && html`<${InfoRow} icon="car" label="Машина">${carLine(booking)}</${InfoRow}>`}
       </div>
       ${booking.cancel_reason && html`<p class="muted">Причина отмены: ${booking.cancel_reason}</p>`}
       ${booking.final_price != null && html`<div class="card pad">
         <div class="summary-row"><span>Итог</span><span>${money(booking.final_price)}</span></div>
-        ${withPoints && html`<div class="summary-row"><span>Деньгами</span><span>${money(booking.paid_amount)}</span></div>
+        ${withPoints && html`${booking.paid_amount != null && html`<div class="summary-row"><span>Деньгами</span><span>${money(booking.paid_amount)}</span></div>`}
           <div class="summary-row"><span>Баллами</span><span>${money(booking.points_spent)}</span></div>`}
       </div>`}
       ${booking.service_report && html`<section class="stack">
@@ -302,8 +304,12 @@ function BookingSheet({ booking, onClose }) {
         <div class="card pad info-list">
           ${booking.service_report.lines.map((line, index) => html`<div key=${index}>
             <b>${line.name}</b>
-            <div class="summary-row"><span class="muted">${line.quantity} ${line.unit} × ${money(line.price)}</span>
-              <span>${money(line.amount != null ? line.amount : Number(line.quantity) * Number(line.price))}</span></div>
+            <div class="summary-row"><span class="muted">${line.quantity ?? ""} ${line.unit ?? ""}
+              ${line.price != null && " × " + money(line.price)}</span>
+              <span>${line.amount != null ? money(line.amount)
+                : !line.line_id && line.price != null && line.quantity != null
+                  ? money(Number(line.quantity) * Number(line.price)) : "—"}</span></div>
+            ${Number(line.material_total) > 0 && html`<p class="hint">Материалы к работе: ${money(line.material_total)}</p>`}
           </div>`)}
         </div>
         ${booking.service_report.recommendations && html`<div class="card pad">

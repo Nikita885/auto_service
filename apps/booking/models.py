@@ -118,6 +118,8 @@ class BookingDraft(BaseModel):
     on_site = models.BooleanField("услугу подберут на месте", default=False)
 
     slot_start = models.DateTimeField("начало слота", null=True, blank=True)
+    post_number = models.PositiveSmallIntegerField(null=True, blank=True)
+    held_until = models.DateTimeField(null=True, blank=True)
 
     expires_at = models.DateTimeField("истекает", db_index=True)
     booking = models.OneToOneField(
@@ -177,7 +179,9 @@ class BookingDraft(BaseModel):
     def slot_end(self):
         if not (self.slot_start and self.service_point):
             return None
-        return self.slot_start + timedelta(minutes=self.service_point.slot_minutes)
+        return self.held_until or self.slot_start + timedelta(
+            minutes=self.service_point.slot_minutes,
+        )
 
     def selected_summary(self) -> dict:
         """Что уже выбрано. Ровно это уходит в WebSocket и в GET черновика."""
@@ -266,6 +270,15 @@ class Booking(BaseModel):
         verbose_name="автомобиль",
     )
 
+    post_number = models.PositiveSmallIntegerField("пост", null=True, blank=True)
+    visit_kind = models.CharField("тип приёма", max_length=16, default="scheduled")
+    actual_started_at = models.DateTimeField(null=True, blank=True)
+    confirmed_at = models.DateTimeField("подтверждено клиентом", null=True, blank=True)
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="confirmed_bookings",
+    )
+    released_at = models.DateTimeField(null=True, blank=True)
     start_at = models.DateTimeField("начало", db_index=True)
     end_at = models.DateTimeField("окончание")
     status = models.CharField(
@@ -379,6 +392,23 @@ class Booking(BaseModel):
         return self.start_at.astimezone(self.service_point.tz)
 
 
+class PostReservation(BaseModel):
+    """Блокировка физического поста; автомобиль может ждать вне поста."""
+
+    service_point = models.ForeignKey("catalog.ServicePoint", on_delete=models.PROTECT)
+    post_number = models.PositiveSmallIntegerField()
+    start_at = models.DateTimeField(db_index=True)
+    end_at = models.DateTimeField()
+    reason = models.CharField(max_length=240)
+    is_active = models.BooleanField(default=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=models.Q(end_at__gt=models.F("start_at")), name="post_reservation_interval",
+        )]
+
+
 class BookingItem(BaseModel):
     """Услуга в записи — позиция чека.
 
@@ -402,6 +432,7 @@ class BookingItem(BaseModel):
         verbose_name="услуга",
     )
     title = models.CharField("услуга (снимок)", max_length=255)
+    onec_ref = models.UUIDField("услуга 1С (снимок)", null=True, blank=True, editable=False)
     category_title = models.CharField("категория (снимок)", max_length=120, blank=True)
     price = models.DecimalField("цена", max_digits=10, decimal_places=2)
     material_price = models.DecimalField(

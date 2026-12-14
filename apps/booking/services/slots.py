@@ -54,6 +54,7 @@ def _too_early(start: datetime, step: timedelta, *, walk_in: bool) -> bool:
 
 def _grid(point: ServicePoint, day: date) -> list[datetime]:
     """Сетка стартов слотов на день в UTC. Пустая, если день нерабочий."""
+    from apps.booking.services.working_hours import fits
     if not point.is_workday(day):
         return []
 
@@ -62,11 +63,13 @@ def _grid(point: ServicePoint, day: date) -> list[datetime]:
     if closes <= opens:  # график через полночь не поддерживаем осознанно
         return []
 
-    step = timedelta(minutes=point.slot_minutes)
+    step = timedelta(minutes=(point.calendar_step_minutes
+                              if point.split_posts else point.slot_minutes))
     starts: list[datetime] = []
     cursor = opens
     while cursor + step <= closes:
-        starts.append(cursor.astimezone(UTC))
+        if fits(point, cursor, cursor + step):
+            starts.append(cursor.astimezone(UTC))
         cursor += step
     return starts
 
@@ -112,7 +115,8 @@ def occupancy(
 
 
 def build_slots(
-    point: ServicePoint, day: date, *, exclude_draft_id=None, walk_in: bool = False
+    point: ServicePoint, day: date, *, exclude_draft_id=None, walk_in: bool = False,
+    service=None, minutes=None, post_number=None, exclude_booking_id=None,
 ) -> list[Slot]:
     """Свободные слоты точки на день. Занятые и прошедшие не возвращаются.
 
@@ -123,6 +127,32 @@ def build_slots(
         return []
 
     step = timedelta(minutes=point.slot_minutes)
+    if point.split_posts:
+        from apps.booking.services import post_schedule
+        from apps.booking.services.working_hours import fits
+        if not walk_in and service and (
+            not service.online_bookable or not service.duration_minutes
+        ):
+            return []
+        length = timedelta(minutes=minutes) if minutes else post_schedule.duration(point, service)
+        close = point.local_datetime(day, point.closes_at)
+        busy = post_schedule.intervals(
+            point, starts[0], close, exclude_draft=exclude_draft_id,
+            exclude_booking=exclude_booking_id,
+        )
+        result = []
+        for start in starts:
+            end = start + length
+            if (_too_early(start, step, walk_in=walk_in)
+                    or end > close or not fits(point, start, end, allow_cross_break=walk_in)):
+                continue
+            free = post_schedule.free_posts(
+                point, start, end, walk_in=walk_in, post_number=post_number, busy=busy,
+            )
+            if free:
+                result.append(Slot(start, end, start.astimezone(point.tz).strftime("%H:%M"),
+                                   len(free)))
+        return result
     taken = occupancy(
         point, starts[0], starts[-1] + step, exclude_draft_id=exclude_draft_id
     )
@@ -145,20 +175,21 @@ def build_slots(
     return slots
 
 
-def available_days(point: ServicePoint, *, walk_in: bool = False) -> list[date]:
+def available_days(point: ServicePoint, *, walk_in: bool = False, **options) -> list[date]:
     """Дни в пределах горизонта, где есть хотя бы один свободный слот."""
     start, end = _horizon_bounds()
     days: list[date] = []
     cursor = start
     while cursor <= end:
-        if build_slots(point, cursor, walk_in=walk_in):
+        if build_slots(point, cursor, walk_in=walk_in, **options):
             days.append(cursor)
         cursor += timedelta(days=1)
     return days
 
 
 def validate_slot(
-    point: ServicePoint, start_at: datetime, *, exclude_draft_id=None, walk_in: bool = False
+    point: ServicePoint, start_at: datetime, *, exclude_draft_id=None, walk_in: bool = False,
+    service=None, minutes=None, post_number=None, exclude_booking_id=None,
 ) -> tuple[datetime, datetime]:
     """Проверить, что в слот можно записаться. Вернуть (начало, конец) в UTC.
 
@@ -197,6 +228,16 @@ def validate_slot(
             "Такого слота нет в расписании точки", code="slot_not_in_schedule"
         )
 
+    if point.split_posts:
+        options = build_slots(
+            point, local_day, walk_in=walk_in, service=service, minutes=minutes,
+            post_number=post_number, exclude_draft_id=exclude_draft_id,
+            exclude_booking_id=exclude_booking_id,
+        )
+        found = next((slot for slot in options if slot.start_at == start_at), None)
+        if found is None:
+            raise ConflictError("На выбранном посту недостаточно времени", code="slot_taken")
+        return found.start_at, found.end_at
     taken = occupancy(
         point, start_at, start_at + step, exclude_draft_id=exclude_draft_id
     )

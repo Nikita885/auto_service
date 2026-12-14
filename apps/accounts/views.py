@@ -57,6 +57,16 @@ class OtpRequestView(APIView):
         payload = OtpRequestSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
+        from apps.accounts.consent import phone_consent_text
+        from apps.accounts.models import PhoneConsent
+        from apps.common.phone import normalize_phone
+
+        PhoneConsent.objects.create(
+            phone=normalize_phone(payload.validated_data["phone"]),
+            version=payload.validated_data["consent_version"],
+            text=phone_consent_text(),
+            ip=client_ip(request),
+        )
         challenge = services.request_otp(
             payload.validated_data["phone"],
             ip=client_ip(request),

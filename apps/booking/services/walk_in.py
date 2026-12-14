@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.db import transaction
 
@@ -79,11 +79,16 @@ def book(
     car_model: str = "",
     car_plate: str = "",
     car_id=None,
+    car_model_id=None,
     service_point_id,
     service_id=None,
     oil_id=None,
     start_at: datetime,
     comment: str = "",
+    post_number=None,
+    duration_minutes=None,
+    visit_kind="scheduled",
+    reservation_id=None,
 ) -> Booking:
     """Записать клиента. Нет аккаунта с таким номером — он заводится.
 
@@ -94,7 +99,8 @@ def book(
     # Блокировка точки ставит в очередь и подтверждения черновиков, и
     # записи мастеров на неё: последний пост не достанется двоим.
     point = point_for_master(master, service_point_id, lock=True)
-    start_at, end_at = slots_service.validate_slot(point, start_at, walk_in=True)
+    if not point.split_posts:
+        slots_service.validate_slot(point, start_at, walk_in=True)
     legacy = not service_id
     if legacy:
         # Старое окно записи присылает масло: ищем услугу, в которую его
@@ -112,10 +118,41 @@ def book(
             ) from exc
         raise
 
+    if point.split_posts and visit_kind == "diagnostic" and post_number != 2:
+        from apps.common.exceptions import ValidationError
+        raise ValidationError("Диагностика с неизвестным сроком — на посту 2",
+                              code="diagnostic_post")
+    if reservation_id:
+        from apps.booking.services.post_schedule import consume_reservation
+        from apps.common.exceptions import ValidationError
+        if not duration_minutes or not post_number:
+            raise ValidationError("Для резерва нужны пост и длительность", code="interval_required")
+        consume_reservation(master, point, reservation_id, post_number, start_at,
+                            start_at + timedelta(minutes=duration_minutes))
+    start_at, end_at = slots_service.validate_slot(
+        point, start_at, walk_in=True, service=service, minutes=duration_minutes,
+        post_number=post_number,
+    )
+    if point.split_posts:
+        from apps.booking.services.post_schedule import free_posts
+        post_number = free_posts(point, start_at, end_at, walk_in=True,
+                                 post_number=post_number)[0]
     user, created = accounts_services.get_or_create_client(phone, full_name=full_name)
     if car_id:
-        car = cars_service.get_car(user, car_id)
+        car = cars_service.car_for_booking(user, car_id)
+    elif car_model_id:
+        matched = cars_service.match_or_add(user, title=car_model, plate=car_plate)
+        if matched and matched.model_id and str(matched.model_id) != str(car_model_id):
+            from apps.common.exceptions import ValidationError
+            raise ValidationError("У этого номера уже другая модель", code="car_model_conflict")
+        car = cars_service.update_car(user, matched.pk, model_id=car_model_id) if matched else (
+            cars_service.create_car(user, model_id=car_model_id, plate=car_plate)
+        )
     else:
+        if cars_service.onec_models_only():
+            from apps.common.exceptions import ValidationError
+            raise ValidationError("Выберите автомобиль клиента или модель из 1С",
+                                  code="car_model_required")
         car = cars_service.match_or_add(user, title=car_model, plate=car_plate)
     if car is not None:
         car_model, car_plate = cars_service.snapshot(car)
@@ -131,6 +168,8 @@ def book(
         services=[service],
         start_at=start_at,
         end_at=end_at,
+        post_number=post_number,
+        visit_kind=visit_kind,
         client_name=full_name,
         car=car,
         car_model=car_model,

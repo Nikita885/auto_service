@@ -52,7 +52,7 @@
     const opts = options || {};
     let refreshing = null;
 
-    async function raw(path, { method = "GET", body = null, auth = true } = {}) {
+    async function raw(path, { method = "GET", body = null, auth = true, blob = false } = {}) {
       const headers = { "Content-Type": "application/json" };
       if (auth && store.access) headers["Authorization"] = "Bearer " + store.access;
 
@@ -67,6 +67,7 @@
       }); } finally { clearTimeout(timeout); }
 
       if (res.status === 204) return null;
+      if (res.ok && blob) return res.blob();
 
       const data = await res.json().catch(() => null);
       if (res.ok) return data;

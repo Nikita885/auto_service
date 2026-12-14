@@ -1,0 +1,58 @@
+<section class="workshop-calendar" aria-label="Диспетчерская">
+  <div class="dispatch-head">
+    <div><p class="dispatch-kicker" id="cal-point-label">Мастерская</p><h1>Диспетчерская</h1><p class="hint">Выберите свободное время на посту или откройте запись.</p></div>
+    <div class="dispatch-create">
+      <button class="btn btn-sm" type="button" popovertarget="cal-paused-panel">Вне поста <span id="cal-paused-count" class="badge">0</span></button>
+      <button id="cal-new-reserve" class="btn btn-sm" type="button">Резерв</button>
+      <button id="cal-new-booking" class="btn btn-primary" type="button">＋ Новая запись</button>
+    </div>
+  </div>
+  <div class="cal-controls">
+    <select id="cal-point" aria-label="Точка обслуживания"></select>
+    <div class="cal-navigation">
+      <button id="cal-prev" class="btn btn-sm" type="button" aria-label="Предыдущий период">‹</button>
+      <label class="dispatch-date"><strong id="cal-period"></strong><input id="cal-date" type="date" aria-label="Дата календаря"></label>
+      <button id="cal-next" class="btn btn-sm" type="button" aria-label="Следующий период">›</button>
+      <button id="cal-today" class="btn btn-sm" type="button">Сегодня</button>
+    </div>
+    <select id="cal-mode" class="dispatch-mode-native" aria-label="Вид календаря"><option value="day">День</option><option value="week">Неделя</option></select>
+    <div class="dispatch-modes" role="group" aria-label="Масштаб">
+      <button class="btn btn-sm" type="button" data-calendar-mode="day" aria-pressed="true">День</button>
+      <button class="btn btn-sm" type="button" data-calendar-mode="week" aria-pressed="false">Неделя</button>
+    </div>
+    <div class="dispatch-posts" role="group" aria-label="Посты">
+      <button class="btn btn-sm" type="button" data-post-filter="all" aria-pressed="true">Оба поста</button>
+      <button class="btn btn-sm" type="button" data-post-filter="1" aria-pressed="false">Пост 1</button>
+      <button class="btn btn-sm" type="button" data-post-filter="2" aria-pressed="false">Пост 2</button>
+    </div>
+  </div>
+  <p id="cal-alerts" class="dispatch-alert" role="status"></p>
+  <div class="cal-layout">
+    <div id="cal-boards" class="cal-boards"></div>
+    <aside class="dispatch-context" aria-label="Выбранная запись">
+      <button id="cal-context-close" class="btn btn-sm" type="button" aria-label="Закрыть сведения">×</button>
+      <div id="cal-context-info"></div>
+      <p id="cal-selection" class="cal-selection" role="status">Выберите запись или свободное время</p>
+      <div class="cal-actions" role="toolbar" aria-label="Действия с выбранным интервалом">
+        <button id="cal-book" class="btn btn-primary" type="button" disabled>Записать</button>
+        <button id="cal-reserve" class="btn" type="button" disabled>Резерв</button>
+        <button id="cal-confirm" class="btn btn-primary" type="button" disabled>Зафиксировать звонок</button>
+        <button id="cal-start" class="btn btn-primary" type="button" disabled>Начать работу</button>
+        <button id="cal-finish" class="btn btn-primary" type="button" disabled>Завершить работу</button>
+        <button id="cal-release" class="btn" type="button" disabled>Освободить пост</button>
+        <button id="cal-resume" class="btn btn-primary" type="button" disabled>Продолжить ремонт</button>
+        <button id="cal-duration" class="btn" type="button" hidden>Время и пост</button>
+        <button id="cal-details" class="btn" type="button" disabled>Все детали</button>
+        <button id="cal-remove" class="btn btn-danger" type="button" disabled>Отменить запись</button>
+      </div>
+      <p id="cal-context-sync" class="hint dispatch-sync-note" hidden></p>
+      <div id="cal-attention" class="dispatch-attention"></div>
+      <button id="cal-context-paused" class="btn dispatch-context-paused" type="button" popovertarget="cal-paused-panel">Вне поста · 0</button>
+    </aside>
+  </div>
+  <div class="dispatch-foot">
+    <div class="cal-legend" aria-label="Обозначения цветов"><span class="cal-key cal-reserve">Резерв</span><span class="cal-key cal-pending">Ожидает звонка</span><span class="cal-key cal-confirmed">Подтверждена</span><span class="cal-key cal-in_progress">В работе</span><span class="cal-key cal-completed">Завершена</span><span class="cal-key is-today">Сегодня</span></div>
+    <div class="dispatch-foot-tools"><button id="cal-refresh" class="btn btn-sm" type="button" aria-label="Обновить расписание">↻</button><span class="hint" id="cal-updated" role="status"></span></div>
+  </div>
+  <aside class="cal-paused" id="cal-paused-panel" popover><h2>Временно вне поста</h2><p class="hint">Ремонт не завершён. Назначьте продолжение той же записи.</p><div id="cal-paused" class="stack-sm"></div></aside>
+</section>

@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 from freezegun import freeze_time
 
+from apps.accounts.consent import PHONE_CONSENT_VERSION
 from apps.accounts.constants import OtpChannel
 from apps.accounts.models import OtpCode, User
 from apps.common.management.commands import security_audit
@@ -32,6 +33,7 @@ def verificahub_mode(settings):
 
 def request_code(api, channel=None, phone=PHONE):
     body = {"phone": phone, **({"channel": channel} if channel else {})}
+    body.update(phone_consent=True, consent_version=PHONE_CONSENT_VERSION)
     return api.post(reverse("v1:accounts:otp-request"), body, format="json")
 
 

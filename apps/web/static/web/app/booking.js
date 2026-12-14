@@ -24,11 +24,12 @@ import {
 
 const GONE = ["draft_expired", "draft_closed"];
 
-// Обещание клиенту — слово в слово решение заказчика (октябрь 2026):
-// мастер точки перезванивает в течение 30 минут в рабочее время, заявки
-// вне рабочих часов — утром.
-export const CALLBACK_TEXT = "Мастер позвонит и поможет выбрать: в рабочее время — в течение 30 минут, "
-  + "вне рабочих часов — утром";
+// Для старых записей без выбранной услуги и подсказчика: клиент звонит сам.
+export const CALLBACK_TEXT = "Не нашли нужную услугу? Позвоните нам и уточните возможность записи";
+
+function PhoneHelp() {
+  return html`<p class="hint">Не нашли нужную услугу? <a href=${"tel:" + CONFIG.phone.replace(/[^\d+]/g, "")}>Позвоните нам</a> — уточним, чем можем помочь.</p>`;
+}
 
 /** Шаги по порядку: ключ вида, действие сервера и подпись чипа. */
 const STEPS = [
@@ -96,7 +97,7 @@ export function BookingWizard({ onClose, onBooked }) {
   const pointId = draft && draft.service_point && draft.service_point.id;
   useEffect(() => {
     setHelper(false);
-    if (!pointId) return;
+    if (!pointId || CONFIG.flatServices) return;
     api.get("/assistant/?service_point=" + pointId)
       .then((s) => setHelper(Boolean(s && s.available)), () => setHelper(false));
   }, [pointId]);
@@ -252,6 +253,7 @@ export function BookingWizard({ onClose, onBooked }) {
   let content;
   const onHelp = helper ? openHelper : null;
   if (view === "point") content = html`<${PointStep} draft=${draft} busy=${busy} step=${step} />`;
+  else if (CONFIG.flatServices && (view === "category" || view === "service")) content = html`<${FlatServiceStep} draft=${draft} busy=${busy} step=${step} />`;
   else if (view === "category") content = html`<${CategoryStep} draft=${draft} busy=${busy} step=${step} onHelp=${onHelp} />`;
   else if (view === "service") content = html`<${ServiceStep} draft=${draft} busy=${busy} step=${step} onHelp=${onHelp} />`;
   else if (view === "assistant") {
@@ -298,11 +300,11 @@ function StepChips({ draft, view, onPick, onExpire }) {
     </nav>
     ${draft.service_point && html`<button class="wizard-summary strip" type="button" onClick=${() => onPick("point")}>
       <span class="strip-ico" dangerouslySetInnerHTML=${{ __html: window.App.icon("pin", 18) }}></span>
-      <span class="strip-body"><b>${draft.service_point.name}</b><span class="muted">${draft.service_category ? draft.service_category.name : "Выберите услугу"}</span></span>
+      <span class="strip-body"><b>${draft.service_point.name}</b><span class="muted">${draft.service ? draft.service.name : "Выберите услугу"}</span></span>
       <span class="link-btn">Изменить</span>
     </button>`}
-    ${group === 0 && view !== "point" && html`<button class="link-btn" type="button" onClick=${() => onPick(view === "service" ? "category" : "point")}>
-      ← ${view === "service" ? "Все категории" : "Другой адрес"}</button>`}
+    ${group === 0 && view !== "point" && html`<button class="link-btn" type="button" onClick=${() => onPick(!CONFIG.flatServices && view === "service" ? "category" : "point")}>
+      ← ${!CONFIG.flatServices && view === "service" ? "Все категории" : "Другой адрес"}</button>`}
   </div>`;
 }
 
@@ -363,7 +365,7 @@ function PointStep({ draft, busy, step }) {
 /** Что входит в категорию — первые услуги по названию, без цен. */
 function categoryMeta(category) {
   const names = category.services.map((s) => s.name);
-  if (!names.length) return "Мастер подберёт на месте";
+  if (!names.length) return "Уточните услугу по телефону";
   const shown = names.slice(0, 2).join(" · ");
   return names.length > 2 ? shown + " и ещё " + (names.length - 2) : shown;
 }
@@ -373,6 +375,29 @@ function HelpChoice({ onHelp, busy }) {
   if (!onHelp) return null;
   return html`<${Choice} disabled=${busy} icon="chat" title="Помочь с выбором"
     meta="Опишите, что с машиной, — подскажем услугу" onClick=${onHelp} />`;
+}
+
+function FlatServiceStep({ draft, busy, step }) {
+  const list = useLoad(() => api.get("/service-points/" + draft.service_point.id + "/booking-services/"), [draft.service_point.id]);
+  if (list.error && !list.data) return html`<${LoadError} error=${list.error} onRetry=${list.reload} />`;
+  const featured = (list.data || []).filter((service) => service.featured);
+  const others = (list.data || []).filter((service) => !service.featured);
+  const chosen = draft.service && draft.service.id;
+  const choice = (service) => html`<${Choice} key=${service.id}
+    selected=${chosen === service.id} disabled=${busy}
+    title=${service.name} meta=${service.description}
+    onClick=${() => step("select-service", { service_id: service.id })} />`;
+  return html`<section class="stack">
+    <h3 class="step-title">Что нужно сделать?</h3>
+    ${!list.data ? html`<${Skel} h="var(--control-lg)" r="var(--radius)" />`
+      : !list.data.length ? html`<p class="muted">Онлайн-запись на этом адресе пока недоступна.</p>`
+      : html`<div class="stack-sm">${(featured.length ? featured : others).map(choice)}</div>`}
+    ${featured.length > 0 && others.length > 0 && html`<details open=${others.some((service) => service.id === chosen)}>
+      <summary>Другие услуги</summary>
+      <div class="stack-sm">${others.map(choice)}</div>
+    </details>`}
+    <${PhoneHelp} />
+  </section>`;
 }
 
 function CategoryStep({ draft, busy, step, onHelp }) {
@@ -389,6 +414,7 @@ function CategoryStep({ draft, busy, step, onHelp }) {
           onClick=${() => step("select-category", { category_id: c.id })} />`)}
           <${HelpChoice} onHelp=${onHelp} busy=${busy} /></div>`}
     ${chosen && html`<p class="hint">Другая категория — услугу выберете заново, время останется за вами.</p>`}
+    <${PhoneHelp} />
   </section>`;
 }
 
@@ -404,14 +430,10 @@ function ServiceStep({ draft, busy, step, onHelp }) {
       : html`<div class="stack-sm">
           ${services.map((s) => html`<${Choice} key=${s.id} selected=${s.id === chosen} disabled=${busy}
             title=${s.name} meta=${s.description} onClick=${() => step("select-service", { service_id: s.id })} />`)}
-          ${category.allow_on_site && html`<${Choice} selected=${draft.on_site} disabled=${busy}
-            title="Не знаю — подберите на месте" meta=${CALLBACK_TEXT}
-            onClick=${() => step("select-service", { on_site: true })} />`}
           <${HelpChoice} onHelp=${onHelp} busy=${busy} />
         </div>`}
-    ${services && !services.length && html`<p class="hint">${category.allow_on_site
-      ? "Сейчас здесь нечего выбрать — нажмите «Подберите на месте» или выберите другой адрес."
-      : "Сейчас здесь нечего выбрать — выберите другую категорию или адрес."}</p>`}
+    ${services && !services.length && html`<p class="hint">Сейчас здесь нечего выбрать — выберите другую категорию или адрес.</p>`}
+    <${PhoneHelp} />
   </section>`;
 }
 

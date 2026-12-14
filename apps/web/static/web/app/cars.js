@@ -7,7 +7,7 @@
    вторая копия правил однажды разошлась бы с первой. */
 
 import { CarField } from "app/auth";
-import { api, call, html, toast, useEffect, useLoad, useState } from "app/lib";
+import { CONFIG, api, call, html, toast, useEffect, useLoad, useState } from "app/lib";
 
 export const carLabel = (car) => [car.title, car.plate].filter(Boolean).join(" · ") || "Автомобиль";
 
@@ -37,6 +37,10 @@ export function CarForm({ car, full, onSaved, onCancel, submitLabel }) {
   const prefix = car ? "car-" + car.id : "car-new";
 
   async function save() {
+    if (CONFIG.onecModelsOnly && !modelId) {
+      toast("Выберите модель из списка подсказок.", "error");
+      return;
+    }
     if (!title.trim() && !plate.trim()) {
       toast("Укажите марку или госномер.", "error");
       return;

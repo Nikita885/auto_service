@@ -43,7 +43,7 @@ public final class ShellPolicy {
      * браузер, а мост к Keystore чужой странице не достаётся.
      *
      * <p>Сравнение по разобранному адресу, а не по началу строки: иначе
-     * `https://moi-servis.ru.evil.example/app/` сошёл бы за свой.
+     * `https://mautoservice.ru.evil.example/app/` сошёл бы за свой.
      */
     public boolean isInternal(@Nullable String url) {
         if (url == null) {

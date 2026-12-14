@@ -1,0 +1,23 @@
+# No public port; existing live api/worker/beat are not modified.
+services:
+  onec-test-watch:
+    image: autoservice-api:latest
+    env_file:
+      - path: .env
+      - path: /etc/autoservice/onec-test.env
+        format: raw
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.catalog_exchange_test
+      POSTGRES_DB: autoservice_onec_test_20261127
+      POSTGRES_HOST: db
+      SENTRY_DSN: ""
+      BOOTSTRAP_DEMO: "false"
+    entrypoint: ["python", "manage.py"]
+    command: ["onec_test_watch", "--anchor-code", "UXUEHP", "--interval", "15"]
+    restart: unless-stopped
+    stop_grace_period: 45s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

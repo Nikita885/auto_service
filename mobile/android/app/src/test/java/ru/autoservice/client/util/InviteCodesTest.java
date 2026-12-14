@@ -9,15 +9,15 @@ public class InviteCodesTest {
 
     @Test
     public void linkFromQr() {
-        assertEquals("AB12CD", InviteCodes.parse("https://moi-servis.ru/i/ab12cd"));
+        assertEquals("AB12CD", InviteCodes.parse("https://mautoservice.ru/i/ab12cd"));
         // Код не привязан к домену: QR с любого адреса сайта читается.
         assertEquals("AB12CD", InviteCodes.parse("https://ekspres-zamena.ru/i/ab12cd"));
-        assertEquals("AB12CD", InviteCodes.parse("https://moi-servis.ru/i/AB12CD/"));
+        assertEquals("AB12CD", InviteCodes.parse("https://mautoservice.ru/i/AB12CD/"));
     }
 
     @Test
     public void webAppLinkWithInvite() {
-        assertEquals("XY9Z01", InviteCodes.parse("https://moi-servis.ru/app/?install=1&invite=XY9Z01"));
+        assertEquals("XY9Z01", InviteCodes.parse("https://mautoservice.ru/app/?install=1&invite=XY9Z01"));
     }
 
     @Test

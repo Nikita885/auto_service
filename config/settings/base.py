@@ -452,11 +452,17 @@ ASSISTANT = {
 }
 
 # ---------------------------------------------------------------- 1С
-# Обмен записями с «1С:Автосервисом» (integrations/1c/). Обмен начинает
-# 1С: забирает новые записи в заявки на ремонт и присылает, что с ними
-# сделали — перенос, отмена, заказ-наряд, оплата и чек. Пустой ключ —
-# обмен выключен.
+# Прямой обмен записями через HTTP-сервис опубликованной базы 1С.
+# Старые входящие API сайта остаются для прежней обработки; её расписание
+# отключить перед включением DIRECT_URL. Настройка: integrations/1c/direct/.
 ONEC = {
+    # Адрес опубликованного HTTP-сервиса на Windows-сервере 1С.
+    # Пусто — прямой обмен выключен. Фоновый worker + beat обязательны.
+    "DIRECT_URL": env("ONEC_DIRECT_URL", default="").rstrip("/"),
+    "DIRECT_TOKEN": env("ONEC_DIRECT_TOKEN", default=""),
+    "DIRECT_USERNAME": env("ONEC_DIRECT_USERNAME", default=""),
+    "DIRECT_PASSWORD": env("ONEC_DIRECT_PASSWORD", default=""),
+    "DIRECT_TIMEOUT": env.int("ONEC_DIRECT_TIMEOUT", default=20),
     # Не короче 32 символов: python -c "import secrets; print(secrets.token_urlsafe(32))"
     "API_KEY": env("ONEC_API_KEY", default=""),
     # Сотрудник (мастер или администратор), от имени которого 1С меняет
@@ -469,6 +475,12 @@ ONEC = {
     "LINKED_LIMIT": env.int("ONEC_LINKED_LIMIT", default=500),
 }
 
+CELERY_BEAT_SCHEDULE["onec-direct-exchange"] = {
+    "task": "apps.onec.tasks.direct_exchange",
+    "schedule": 15.0,
+    "options": {"expires": 15},
+}
+
 # ---------------------------------------------------------------- лендинг
 # Контакты и ссылки на магазины приложений. Лежат в .env, а не в шаблоне:
 # телефон и ссылки меняет не программист, и правка не должна требовать
@@ -479,10 +491,10 @@ COMPANY = {
     # подставить Host из запроса нельзя: приглашение уезжает в чужой
     # мессенджер и должно вести на канонический домен, а не на тот, с
     # которого его случайно открыли.
-    "SITE_URL": env("COMPANY_SITE_URL", default="https://moi-servis.ru").rstrip("/"),
+    "SITE_URL": env("COMPANY_SITE_URL", default="https://mautoservice.ru").rstrip("/"),
     "TAGLINE": env("COMPANY_TAGLINE", default="Обслуживание автомобиля по записи"),
     "PHONE": env("COMPANY_PHONE", default="+7 (3519) 48-12-12"),
-    "EMAIL": env("COMPANY_EMAIL", default="nic84062@gmail.com"),
+    "EMAIL": env("COMPANY_EMAIL", default="support@mautoservice.ru"),
     "WORKING_HOURS": env("COMPANY_WORKING_HOURS", default="Ежедневно 09:00–21:00"),
     # Пока приложения не опубликованы, ссылки пустые — кнопки в этом случае
     # показываются неактивными с пометкой «скоро», а не ведут в никуда.
@@ -504,10 +516,10 @@ COMPANY = {
     # регистрации имени отправителя SMS проверяют, что на сайте «при беглом
     # осмотре» видно, чьё это юрлицо или ИП. Без них заявку отклоняют.
     # Пустые значения просто не показываются.
-    "LEGAL_NAME": env("COMPANY_LEGAL_NAME", default="Жизнин Никита Сергеевич"),
-    "INN": env("COMPANY_INN", default=""),
-    "OGRN": env("COMPANY_OGRN", default=""),
-    "LEGAL_ADDRESS": env("COMPANY_LEGAL_ADDRESS", default=""),
+    "LEGAL_NAME": env("COMPANY_LEGAL_NAME", default="ИП Жизнин Данил Викторович"),
+    "INN": env("COMPANY_INN", default="744516225352"),
+    "OGRN": env("COMPANY_OGRN", default="316745600206946"),
+    "LEGAL_ADDRESS": env("COMPANY_LEGAL_ADDRESS", default="455000, Челябинская обл., г. Магнитогорск, ул. Первомайска, 6-8"),
 }
 
 PRIVACY_POLICY_APPROVED = env.bool("PRIVACY_POLICY_APPROVED", default=False)
@@ -551,3 +563,10 @@ LOGGING = {
         },
     },
 }
+
+# Temporary synthetic preview for provider review; no authentication bypass.
+REVIEW_DEMO_ENABLED = env.bool("REVIEW_DEMO_ENABLED", default=False)
+
+# Switch after selecting and checking the five imported services.
+BOOKING["FLAT_SERVICES"] = env.bool("BOOKING_FLAT_SERVICES", default=False)
+GARAGE["ONEC_MODELS_ONLY"] = env.bool("GARAGE_ONEC_MODELS_ONLY", default=False)

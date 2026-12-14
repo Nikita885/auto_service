@@ -143,7 +143,10 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{% static 'web/js/workshop-calendar.js' %}"></script>
 <script src="{% static 'web/js/staff.js' %}"></script>
+<script src="{% static 'web/js/finance.js' %}"></script>
 <script src="{% static 'web/js/metrics.js' %}"></script>
 <script nonce="{{ request.csp_nonce }}">Staff.init({ role: "admin", onReady: Metrics.init });</script>
 {% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'web/css/workshop-calendar.css' %}">{% endblock %}

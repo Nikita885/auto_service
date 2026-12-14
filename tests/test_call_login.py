@@ -10,6 +10,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 
 from apps.accounts import services
+from apps.accounts.consent import PHONE_CONSENT_VERSION
 from apps.accounts.constants import OtpChannel
 from apps.accounts.models import OtpCode, User
 from apps.common.exceptions import PermissionError_
@@ -33,6 +34,7 @@ def request_code(api, channel=None, phone=PHONE):
     body = {"phone": phone}
     if channel:
         body["channel"] = channel
+    body.update(phone_consent=True, consent_version=PHONE_CONSENT_VERSION)
     return api.post(reverse("v1:accounts:otp-request"), body, format="json")
 
 

@@ -3,7 +3,8 @@
 venv/
 node_modules/
 test-results/
-output/android/
+output/
+prototypes/
 __pycache__/
 *.pyc
 .env

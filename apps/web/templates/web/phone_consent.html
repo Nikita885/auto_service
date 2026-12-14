@@ -1,0 +1,11 @@
+{% extends "web/base.html" %}
+{% block title %}Согласие на обработку номера телефона — {{ company.NAME }}{% endblock %}
+{% block content %}
+<article class="card pad legal-page stack">
+<h1>Согласие на обработку номера телефона</h1>
+<p>Редакция {{ consent_version }}.</p>
+<p>{{ consent_text }}</p>
+<p>Согласие предоставляется отдельной, заранее не отмеченной галочкой на экране входа перед запросом подтверждения номера.</p>
+<p><a href="{% url 'web:privacy' %}">Политика конфиденциальности</a></p>
+</article>
+{% endblock %}

@@ -112,6 +112,23 @@ def _day_bounds(day, tz):
 class MasterBookingViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet
 ):
+    @action(detail=True, methods=["get"], url_path="order-composition")
+    def order_composition(self, request, pk=None):
+        from apps.onec.services.order_snapshots import visible_composition
+
+        booking = self.get_object()
+        orders = []
+        for snapshot in booking.onec_orders.filter(current=True).order_by("order_ref"):
+            order = snapshot.payload
+            if not order.get("missing"):
+                orders.append({
+                    "number": order.get("number"), "state": order.get("state"),
+                    "total": order.get("total"), "posted": order.get("posted"),
+                    "deleted": order.get("deleted"),
+                    "lines": visible_composition(order, staff=True),
+                })
+        return Response({"orders": orders})
+
     permission_classes = [IsMaster]
 
     def get_serializer_class(self):
@@ -127,7 +144,8 @@ class MasterBookingViewSet(
         # Узел рефералки — тем же JOIN: баллы клиента видны в строке смены,
         # и запрос на каждую строку списка здесь недопустим.
         qs = Booking.objects.select_related(
-            "service_point", "service_category", "user__referral_node", "onec_sync", "car"
+            "service_point", "service_category", "user__referral_node", "onec_sync", "car",
+            "workplace_order",
         ).prefetch_related("items")
 
         # Мастер видит только свои точки; у админа ограничения нет.
@@ -208,11 +226,16 @@ class MasterBookingViewSet(
             car_model=data["car_model"],
             car_plate=data["car_plate"],
             car_id=data["car_id"],
+            car_model_id=data["car_model_id"],
             service_point_id=data["service_point"],
             service_id=data["service"],
             oil_id=data["oil"],
             start_at=data["start_at"],
             comment=data["comment"],
+            post_number=data["post_number"],
+            duration_minutes=data["duration_minutes"],
+            visit_kind=data["visit_kind"],
+            reservation_id=data["reservation_id"],
         )
         booking = self.get_queryset().get(pk=booking.pk)
         return Response(
@@ -497,12 +520,29 @@ class WalkInViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["get"])
     def slots(self, request: Request) -> Response:
         point = self._point(request)
+        from rest_framework import serializers
+
+        from apps.catalog.models import Service
+        class Options(serializers.Serializer):
+            post_number = serializers.IntegerField(min_value=1, max_value=20, required=False)
+            minutes = serializers.IntegerField(min_value=5, max_value=1440, required=False)
+            service = serializers.UUIDField(required=False)
+        parsed = Options(data=request.query_params)
+        parsed.is_valid(raise_exception=True)
+        options = dict(parsed.validated_data)
+        service_id = options.pop("service", None)
+        if service_id:
+            options["service"] = Service.objects.filter(
+                pk=service_id, category__service_point=point,
+            ).first()
+            if options["service"] is None:
+                raise NotFoundError("Услуга не найдена", code="service_missing")
         raw_date = request.query_params.get("date")
         if not raw_date:
-            days = slots_service.available_days(point, walk_in=True)
+            days = slots_service.available_days(point, walk_in=True, **options)
             return Response({"available_days": [d.isoformat() for d in days]})
         day = _parse_date(raw_date)
-        slots = slots_service.build_slots(point, day, walk_in=True)
+        slots = slots_service.build_slots(point, day, walk_in=True, **options)
         return Response({"date": day.isoformat(), "slots": SlotSerializer(slots, many=True).data})
 
 
@@ -675,9 +715,12 @@ class MasterServiceCategoryViewSet(viewsets.ViewSet):
         description="Точки сотрудника и категории этих точек вместе с услугами внутри.",
     )
     def list(self, request: Request) -> Response:
+        from apps.onec.services.service_catalog import status as catalog_sync_status
+
         catalog = {
             "points": services_service.points_for(request.user),
             "categories": services_service.catalog_for(request.user),
+            "service_sync": catalog_sync_status(),
         }
         return Response(MasterServiceCatalogSerializer(catalog).data)
 

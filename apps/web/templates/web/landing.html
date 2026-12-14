@@ -245,7 +245,7 @@ Mobbin): живой экран продаёт приложение лучше с
       {% if category.public_services or category.allow_on_site %}
       <article class="service-card glass" data-reveal>
         <span class="service-point-name">{{ category.service_point.name }}</span>
-        <h3>{{ category.name }}</h3>
+        <h3>{% if booking.FLAT_SERVICES %}Услуги{% else %}{{ category.name }}{% endif %}</h3>
         {% if category.description %}<p>{{ category.description }}</p>{% endif %}
         <ul>{% for service in category.public_services %}<li><b>{{ service.name }}</b>{% if service.description %}<span>{{ service.description }}</span>{% endif %}</li>{% endfor %}</ul>
         <a class="service-link" href="{{ app_cta_url }}">Выбрать время <span aria-hidden="true">→</span></a>
@@ -356,7 +356,7 @@ Mobbin): живой экран продаёт приложение лучше с
   {% endif %}
 
   <div class="wrap footer-bottom">
-    <span>© {{ company.NAME }}</span><a href="{% url 'web:privacy' %}">Конфиденциальность</a><a href="{% url 'web:delete-account' %}">Удаление аккаунта</a>
+    <span>© {{ company.NAME }}</span><a href="{% url 'web:privacy' %}">Конфиденциальность</a><a href="{% url 'web:terms' %}">Пользовательское соглашение</a><a href="{% url 'web:delete-account' %}">Удаление аккаунта</a>
   </div>
 </footer>
 {% endblock %}

@@ -17,6 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.catalog.models import CarModel
+from apps.catalog.services.cars import onec_models_only, selectable_models
 from apps.common.exceptions import ConflictError, NotFoundError, ValidationError
 from apps.garage.models import Car
 
@@ -102,15 +103,20 @@ def _clean(fields: dict) -> dict:
 
     model_id = data.pop("model_id", None)
     if model_id:
-        model = CarModel.objects.select_related("make").filter(pk=model_id).first()
+        models = selectable_models() if onec_models_only() else CarModel.objects.all()
+        model = models.select_related("make").filter(pk=model_id).first()
         if model is None:
             raise ValidationError(
                 "Такой модели нет в справочнике", code="car_model_unknown"
             )
         data["model"] = model
         data["make"] = model.make
-        if not data.get("title"):
+        if onec_models_only() or not data.get("title"):
             data["title"] = str(model)
+        if len(data["title"]) > 120:
+            raise ValidationError(
+                "Название модели требует проверки", code="car_model_name_too_long",
+            )
     return data
 
 
@@ -152,6 +158,10 @@ def _set_primary(user, car: Car) -> None:
 def create_car(user, *, make_primary: bool = False, **fields) -> Car:
     _lock_owner(user)
     data = _clean(fields)
+    if onec_models_only() and not data.get("model"):
+        raise ValidationError(
+            "Выберите модель из списка", code="car_model_required",
+        )
     if not (data.get("title") or data.get("plate")):
         raise ValidationError("Укажите марку или госномер", code="car_empty")
 
@@ -174,6 +184,13 @@ def create_car(user, *, make_primary: bool = False, **fields) -> Car:
 def update_car(user, car_id, *, make_primary: bool = False, **fields) -> Car:
     _lock_owner(user)
     car = get_car(user, car_id)
+    if onec_models_only():
+        if "model_id" in fields and not fields["model_id"]:
+            raise ValidationError("Выберите модель из списка", code="car_model_required")
+        if "title" in fields and "model_id" not in fields:
+            if not car.model_id:
+                raise ValidationError("Выберите модель из списка", code="car_model_required")
+            fields["model_id"] = car.model_id
     data = _clean(fields)
     for key, value in data.items():
         setattr(car, key, value)
@@ -215,9 +232,12 @@ def archive_car(user, car_id) -> None:
 
 def car_for_booking(user, car_id=None) -> Car | None:
     """Какой автомобиль записать: выбранный клиентом или основной."""
-    if car_id:
-        return get_car(user, car_id)
-    return primary_car(user)
+    car = get_car(user, car_id) if car_id else primary_car(user)
+    if car and onec_models_only() and not selectable_models().filter(pk=car.model_id).exists():
+        raise ValidationError(
+            "Выберите модель автомобиля из списка в гараже", code="car_model_required",
+        )
+    return car
 
 
 @transaction.atomic

@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
-from apps.accounts.models import AccountDeletionRequest, OtpCode, User
+from apps.accounts.models import AccountDeletionRequest, OtpCode, PhoneConsent, User
 from apps.common.exceptions import ConflictError
 
 
@@ -21,7 +21,7 @@ def process_deletion(request_id):
     )
     from apps.garage.models import Car
     from apps.notifications.models import Notification
-    from apps.onec.models import BookingSync, WorkplaceOrder
+    from apps.onec.models import BookingSync, CatalogRecord, WorkplaceOrder
 
     item = AccountDeletionRequest.objects.select_for_update().get(pk=request_id)
     if item.processed_at:
@@ -38,6 +38,12 @@ def process_deletion(request_id):
         raise ConflictError("Сначала завершите сверку расчётов в 1С")
 
     phone = user.phone
+    # Retain only technical tombstones, preventing the next 1C import from
+    # restoring personal data that this client asked us to remove.
+    CatalogRecord.objects.filter(Q(user=user) | Q(car__user=user)).update(
+        suppressed=True, name="Удалено по запросу", full_name="", data={}, baseline={},
+        issue="privacy_suppressed",
+    )
     for token in OutstandingToken.objects.filter(user=user):
         BlacklistedToken.objects.get_or_create(token=token)
     OutstandingToken.objects.filter(user=user).update(token="")
@@ -46,6 +52,7 @@ def process_deletion(request_id):
     AssistantFeedback.objects.filter(request__user=user).delete()
     AssistantRequest.objects.filter(user=user).delete()
     OtpCode.objects.filter(phone=phone).delete()
+    PhoneConsent.objects.filter(phone=phone).delete()
     Notification.objects.filter(Q(user=user) | Q(phone=phone)).delete()
     BookingCall.objects.filter(client=user).delete()
     BookingStatusLog.objects.filter(booking__user=user).update(comment="")

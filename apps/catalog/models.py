@@ -130,6 +130,17 @@ class ServicePoint(BaseModel):
         validators=[MinValueValidator(1)],
         help_text="Сколько машин обслуживается одновременно — ёмкость одного слота.",
     )
+    split_posts = models.BooleanField(
+        "раздельное расписание постов", default=False,
+        help_text="Онлайн-запись только на пост 1; остальные посты распределяет мастер.",
+    )
+    calendar_step_minutes = models.PositiveSmallIntegerField("шаг календаря, мин", default=15)
+    calendar_colors = models.JSONField("цвета календаря", default=dict, blank=True)
+    break_start = models.TimeField("начало перерыва", null=True, blank=True)
+    break_end = models.TimeField("окончание перерыва", null=True, blank=True)
+    call_confirmation_required = models.BooleanField(
+        "подтверждать онлайн-запись звонком", default=False,
+    )
 
     is_active = models.BooleanField("активна", default=True)
 
@@ -327,6 +338,14 @@ class Service(BaseModel):
     одной точке — через свою категорию.
     """
 
+    booking_choice = models.ForeignKey(
+        "onec.BookingServiceChoice", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="point_services", verbose_name="услуга приложения",
+    )
+    onec_source = models.ForeignKey(
+        "onec.CatalogRecord", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="website_services", verbose_name="номенклатура 1С",
+    )
     category = models.ForeignKey(
         ServiceCategory,
         on_delete=models.CASCADE,
@@ -334,6 +353,9 @@ class Service(BaseModel):
         verbose_name="категория",
     )
     name = models.CharField("название", max_length=160)
+    duration_minutes = models.PositiveSmallIntegerField("плановое время, мин", default=0)
+    buffer_minutes = models.PositiveSmallIntegerField("запас времени, мин", default=0)
+    online_bookable = models.BooleanField("запись на точное время онлайн", default=True)
     description = models.TextField("описание", blank=True)
     price = models.DecimalField(
         "цена, ₽", max_digits=10, decimal_places=2, validators=[MinValueValidator(0)]
@@ -381,7 +403,18 @@ class Service(BaseModel):
         ordering = ["category", "sort_order", "name"]
         constraints = [
             models.UniqueConstraint(
-                fields=["category", "name"], name="uniq_service_per_category"
+                fields=["category", "name"], condition=models.Q(onec_source__isnull=True),
+                name="uniq_service_per_category",
+            ),
+            models.UniqueConstraint(
+                fields=["category", "booking_choice"],
+                condition=models.Q(booking_choice__isnull=False),
+                name="uniq_public_service_per_category",
+            ),
+            models.UniqueConstraint(
+                fields=["category", "onec_source"],
+                condition=models.Q(onec_source__isnull=False),
+                name="uniq_onec_service_per_category",
             ),
             # Материал — часть цены, а не добавка к ней: иначе «работа»
             # уходила бы в минус и утягивала за собой метрики и баллы.
@@ -445,7 +478,7 @@ class CarMake(BaseModel):
     регистрация не упрётся в неполноту нашего списка.
     """
 
-    name = models.CharField("марка", max_length=64, unique=True)
+    name = models.CharField("марка", max_length=100, unique=True)
     # Всё, по чему марку могут искать: русское написание, разговорные
     # сокращения, прежние имена. Заполняется человеком, в поиск попадает
     # через search_index.
@@ -492,7 +525,8 @@ class CarModel(BaseModel):
     make = models.ForeignKey(
         CarMake, on_delete=models.CASCADE, related_name="models", verbose_name="марка"
     )
-    name = models.CharField("модель", max_length=64)
+    name = models.CharField("модель", max_length=100)
+    full_name = models.CharField("полное название 1С", max_length=250, blank=True)
     search_terms = models.CharField(
         "синонимы для поиска", max_length=255, blank=True
     )
@@ -513,12 +547,13 @@ class CarModel(BaseModel):
         indexes = [models.Index(fields=["make", "is_active", "name"])]
 
     def __str__(self) -> str:
-        return f"{self.make.name} {self.name}"
+        return self.full_name or f"{self.make.name} {self.name}"
 
     def save(self, *args, **kwargs):
         # В индекс модели входит и марка: человек ищет «киа рио» одной
         # строкой, не разделяя её на два поля.
         self.search_index = build_search_index(
+            self.full_name,
             self.make.name,
             *_terms(self.make.search_terms),
             self.name,

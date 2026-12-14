@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -162,6 +162,7 @@ def _create_items(booking: Booking, services: list[Service]) -> None:
                 booking=booking,
                 service=service,
                 title=service.name,
+                onec_ref=service.onec_source.ref if service.onec_source_id else None,
                 category_title=service.category.name,
                 price=service.price,
                 material_price=service.material_price,
@@ -188,6 +189,8 @@ def create_booking(
     actor,
     log_comment: str,
     on_site: bool = False,
+    post_number=None,
+    visit_kind="scheduled",
 ) -> Booking:
     """Записать клиента в уже проверенный слот — общий конец обоих путей.
 
@@ -218,6 +221,10 @@ def create_booking(
                 car=car,
                 start_at=start_at,
                 end_at=end_at,
+                post_number=post_number,
+                visit_kind=visit_kind,
+                confirmed_at=timezone.now() if actor and actor != user else None,
+                confirmed_by=actor if actor and actor != user else None,
                 status=BookingStatus.PENDING,
                 client_name=client_name,
                 client_phone=user.phone,
@@ -315,17 +322,27 @@ def reschedule_by_client(user, booking_id, start_at) -> Booking:
     if start_at == booking.start_at:
         raise ValidationError("Запись уже на это время", code="reschedule_same_time")
     point = ServicePoint.objects.select_for_update().get(pk=booking.service_point_id)
-    new_start, new_end = slots_service.validate_slot(point, start_at)
+    if point.split_posts and booking.visit_kind == "diagnostic":
+        raise ValidationError("Перенос диагностики согласуйте с мастером", code="manual_schedule")
+    if point.split_posts and booking.items.filter(service__online_bookable=False).exists():
+        raise ValidationError("Перенос этой работы согласуйте с мастером", code="manual_schedule")
+    new_start, new_end = slots_service.validate_slot(
+        point, start_at, exclude_booking_id=booking.pk,
+        minutes=max(5, int((booking.end_at - booking.start_at).total_seconds() / 60)),
+    )
 
     old_local = booking.local_start()
     booking.start_at = new_start
     booking.end_at = new_end
+    if point.split_posts:
+        booking.post_number = 1
     booking.reminder_sent_at = None
     try:
         # У клиента может быть другая запись на это время (на другой точке):
         # её ловит уникальный индекс, а не предварительный запрос — без гонки.
         with transaction.atomic():
-            booking.save(update_fields=["start_at", "end_at", "reminder_sent_at", "updated_at"])
+            booking.save(update_fields=["start_at", "end_at", "post_number",
+                                        "reminder_sent_at", "updated_at"])
     except IntegrityError as exc:
         raise ConflictError(
             "У вас уже есть запись на это время", code="duplicate_booking"
@@ -519,7 +536,9 @@ def edit_by_master(
         point = ServicePoint.objects.select_for_update().get(pk=booking.service_point_id)
         old_local = booking.local_start()
         booking.start_at, booking.end_at = slots_service.validate_slot(
-            point, start_at, walk_in=True
+            point, start_at, walk_in=True, post_number=booking.post_number,
+            exclude_booking_id=booking.pk,
+            minutes=max(5, int((booking.end_at - booking.start_at).total_seconds() / 60)),
         )
         booking.reminder_sent_at = None
         fields |= {"start_at", "end_at", "reminder_sent_at"}
@@ -622,17 +641,53 @@ def cancel_by_master(master, booking_id, *, reason: str) -> Booking:
 
 @transaction.atomic
 def start_work(master, booking_id) -> Booking:
+    original = get_for_master(master, booking_id)
     booking = Booking.objects.select_for_update().get(
-        pk=get_for_master(master, booking_id).pk
+        pk=original.pk
     )
+    point = ServicePoint.objects.select_for_update().get(pk=booking.service_point_id)
+    if point.call_confirmation_required and not booking.confirmed_at:
+        raise ConflictError("Сначала подтвердите запись звонком клиенту",
+                            code="call_confirmation_required")
+    if point.split_posts:
+        from apps.booking.services.post_schedule import free_posts
+        end = max(booking.end_at, timezone.now() + timedelta(
+            minutes=point.slot_minutes,
+        ))
+        if not booking.post_number or not free_posts(
+            point, timezone.now(), end, walk_in=True,
+            post_number=booking.post_number, exclude_booking=booking.pk,
+        ):
+            raise ConflictError("Пост занят. Сначала измените расписание.", code="post_conflict")
     _transition(
         booking,
         BookingStatus.IN_PROGRESS,
         actor=master,
-        extra_fields={"master": master},
+        extra_fields={"master": master, "actual_started_at": timezone.now()},
     )
     transaction.on_commit(lambda: events.publish_booking(booking))
     return booking
+
+
+def complete_from_onec(master, booking: Booking, *, final_price, reason, service_id=None):
+    """Apply the repair outcome under the caller's booking lock."""
+    if (booking.status == BookingStatus.PENDING
+            and booking.service_point.call_confirmation_required and not booking.confirmed_at):
+        raise ConflictError("Сначала подтвердите запись звонком клиенту",
+                            code="call_confirmation_required")
+    old_price = booking.charged_price
+    if service_id:
+        _apply_services(booking, [_service_for_master(booking, service_id)], actor=master)
+    extra = {"released_at": timezone.now()}
+    if final_price is not None:
+        extra["final_price"] = final_price
+    _transition(booking, BookingStatus.COMPLETED, actor=master, reason=reason, extra_fields=extra)
+    if final_price is not None and final_price != old_price:
+        BookingPriceChange.objects.create(
+            booking=booking, old_price=old_price, new_price=final_price,
+            reason=reason, actor=master,
+        )
+    transaction.on_commit(lambda: events.publish_booking(booking))
 
 
 @transaction.atomic
@@ -664,6 +719,10 @@ def complete(
     booking = Booking.objects.select_for_update().get(
         pk=get_for_master(master, booking_id).pk
     )
+    if (booking.status == BookingStatus.PENDING
+            and booking.service_point.call_confirmation_required and not booking.confirmed_at):
+        raise ConflictError("Сначала подтвердите запись звонком клиенту",
+                            code="call_confirmation_required")
     # Статус проверяем до денег: у завершённой записи поменять итог или
     # списать баллы и потом упасть на переходе значило бы откатывать чужой
     # баланс. Сам переход проверит его ещё раз.
@@ -691,7 +750,7 @@ def complete(
             code="service_required",
         )
 
-    extra = {"master": booking.master or master}
+    extra = {"master": booking.master or master, "released_at": timezone.now()}
     notes = []
 
     old_price = booking.charged_price

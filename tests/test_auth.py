@@ -5,13 +5,16 @@ from __future__ import annotations
 import pytest
 from django.urls import reverse
 
+from apps.accounts.consent import PHONE_CONSENT_VERSION
 from apps.accounts.models import OtpCode, User
 
 pytestmark = pytest.mark.django_db
 
 
 def request_otp(api, phone: str):
-    return api.post(reverse("v1:accounts:otp-request"), {"phone": phone}, format="json")
+    return api.post(reverse("v1:accounts:otp-request"), {
+        "phone": phone, "phone_consent": True, "consent_version": PHONE_CONSENT_VERSION,
+    }, format="json")
 
 
 def verify_otp(api, phone: str, code: str):

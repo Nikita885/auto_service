@@ -141,3 +141,16 @@ class OtpCode(UUIDModel, TimeStampedModel):
     @property
     def is_used(self) -> bool:
         return self.used_at is not None
+
+
+class PhoneConsent(UUIDModel):
+    """A requester's declaration; not proof of phone ownership."""
+
+    phone = models.CharField(max_length=20, db_index=True)
+    version = models.CharField(max_length=32)
+    text = models.TextField()
+    accepted_at = models.DateTimeField(auto_now_add=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-accepted_at"]

@@ -76,7 +76,7 @@ export JAVA_HOME=~/.jdks/temurin-21
 
 ```
 subst Y: "F:\автосервис\auto_service\mobile\android"
-Y: && gradlew assembleDebug testDebugUnitTest lintDebug -PDEBUG_API_URL=https://moi-servis.ru/
+Y: && gradlew assembleDebug testDebugUnitTest lintDebug -PDEBUG_API_URL=https://mautoservice.ru/
 subst Y: /D
 ```
 
@@ -90,7 +90,7 @@ subst Y: /D
 
 | Где тестируете | Флаг |
 |---|---|
-| боевой сервер | `-PDEBUG_API_URL=https://moi-servis.ru/` |
+| боевой сервер | `-PDEBUG_API_URL=https://mautoservice.ru/` |
 | эмулятор и dev-сервер на компьютере | `-PDEBUG_API_URL=http://localhost:8000/` и `adb reverse tcp:8000 tcp:8000` |
 | телефон в той же сети | `-PDEBUG_API_URL=http://192.168.1.10:8000/` |
 
@@ -124,7 +124,7 @@ util/                 InstallReferrer (код из Google Play), InviteCodes (р
 - **Своё открывается внутри, остальное — системой.** Внутри только
   `<сайт>/app/…`; `tel:` уходит в звонилку, витрина, карты и чужие ссылки —
   в браузер. Сравнение по разобранному адресу (`ShellPolicy`), а не по
-  началу строки: `https://moi-servis.ru.evil.example/app/` своим не
+  началу строки: `https://mautoservice.ru.evil.example/app/` своим не
   считается.
 - **«Назад»** сначала спрашивает страницу (`window.__nativeBack`): закрыть
   окно, сканер, вернуться на первую вкладку. Страница ответила `false` —
@@ -236,7 +236,7 @@ RELEASE_KEY_PASSWORD=...
 
 ### 2. Адрес сайта
 
-В блоке `release` файла `app/build.gradle` — `https://moi-servis.ru/`.
+В блоке `release` файла `app/build.gradle` — `https://mautoservice.ru/`.
 Именно основной домен: оболочка пускает к мосту только свой домен, а после
 `301` с редиректящего страница оказалась бы «чужой».
 

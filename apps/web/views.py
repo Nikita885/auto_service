@@ -19,6 +19,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET
 from django.views.generic import TemplateView
 
+from apps.accounts.consent import PHONE_CONSENT_VERSION
 from apps.catalog.models import ServicePoint
 from apps.common.exceptions import NotFoundError
 from apps.referral.services import tree as referral_tree
@@ -117,14 +118,23 @@ class LandingView(CompanyMixin, TemplateView):
 
         from apps.catalog.models import Service, ServiceCategory
 
+        public_services = Service.objects.filter(is_active=True, show_on_landing=True)
+        if settings.BOOKING.get("FLAT_SERVICES", False):
+            from apps.onec.services.public_catalog import visible_choices
+
+            public_services = public_services.filter(
+                booking_choice_id__in=visible_choices().values("pk"),
+            ).order_by(
+                "-booking_choice__is_featured", "booking_choice__sort_order", "booking_choice_id",
+            )
+        else:
+            public_services = public_services.order_by("sort_order", "name")
         context["service_categories"] = ServiceCategory.objects.filter(
             is_active=True, service_point__is_active=True,
         ).select_related("service_point").prefetch_related(
             Prefetch(
                 "services", to_attr="public_services",
-                queryset=Service.objects.filter(
-                    is_active=True, show_on_landing=True,
-                ).order_by("sort_order", "name"),
+                queryset=public_services,
             ),
         ).order_by("sort_order", "name", "service_point__name")
         context["service_categories"] = [
@@ -146,6 +156,35 @@ class MasterView(CompanyMixin, TemplateView):
     """Рабочее место мастера: записи в реальном времени, действия по ним."""
 
     template_name = "web/staff.html"
+
+
+class ReviewDemoView(CompanyMixin, TemplateView):
+    """Public synthetic preview; never authenticates a user or accesses client data."""
+
+    template_name = "web/review_demo.html"
+
+    def dispatch(self, request, *args, **kwargs):
+        if not getattr(settings, "REVIEW_DEMO_ENABLED", False):
+            from django.http import Http404
+            raise Http404
+        response = super().dispatch(request, *args, **kwargs)
+        response["Cache-Control"] = "no-store"
+        response["X-Robots-Tag"] = "noindex, nofollow"
+        return response
+
+
+class PhoneConsentView(CompanyMixin, TemplateView):
+    template_name = "web/phone_consent.html"
+
+    def get_context_data(self, **kwargs):
+        from apps.accounts.consent import PHONE_CONSENT_VERSION, phone_consent_text
+        context = super().get_context_data(**kwargs)
+        context.update(consent_text=phone_consent_text(), consent_version=PHONE_CONSENT_VERSION)
+        return context
+
+
+class TermsView(CompanyMixin, TemplateView):
+    template_name = "web/terms.html"
 
 
 class PrivacyView(CompanyMixin, TemplateView):
@@ -303,6 +342,8 @@ class ClientAppView(CompanyMixin, TemplateView):
             "swUrl": reverse("web:app-sw"),
             "icon": static("web/app/icons/icon-192.png"),
             "draftTtl": settings.BOOKING["DRAFT_TTL_SECONDS"],
+            "flatServices": settings.BOOKING.get("FLAT_SERVICES", False),
+            "onecModelsOnly": settings.GARAGE.get("ONEC_MODELS_ONLY", False),
             "cancelDeadline": settings.BOOKING["CANCEL_DEADLINE_MINUTES"],
             "maxDiscount": settings.REFERRAL["MAX_DISCOUNT_PERCENT"],
             # Распознаватель QR грузится только при открытии сканера.
@@ -312,6 +353,9 @@ class ClientAppView(CompanyMixin, TemplateView):
             # Первая запись и запрос удаления доступны без установки.
             "allowBrowser": True,
             "privacyUrl": reverse("web:privacy"),
+            "termsUrl": reverse("web:terms"),
+            "phoneConsentUrl": reverse("web:phone-consent"),
+            "phoneConsentVersion": PHONE_CONSENT_VERSION,
             "deleteAccountUrl": reverse("web:delete-account"),
         }
         return context

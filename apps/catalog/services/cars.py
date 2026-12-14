@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+from django.conf import settings
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 
 from apps.catalog.models import CarMake, CarModel
@@ -34,6 +35,23 @@ from apps.common.translit import normalize
 # весь справочник.
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
+
+
+def onec_models_only() -> bool:
+    return settings.GARAGE.get("ONEC_MODELS_ONLY", False)
+
+
+def selectable_models() -> QuerySet:
+    rows = CarModel.objects.filter(is_active=True, make__is_active=True)
+    if onec_models_only():
+        rows = rows.filter(
+            onec_record__kind="model", onec_record__is_group=False,
+            onec_record__deleted=False, onec_record__suppressed=False, onec_record__issue="",
+            make__onec_record__kind="model", make__onec_record__is_group=True,
+            make__onec_record__deleted=False, make__onec_record__suppressed=False,
+            make__onec_record__issue="",
+        )
+    return rows
 
 
 def tokens(query: str) -> list[str]:
@@ -74,6 +92,8 @@ def _ranked(queryset: QuerySet, first: str, *ordering: str) -> QuerySet:
 def search_makes(query: str = "", limit: int = DEFAULT_LIMIT) -> QuerySet:
     """Марки. Пустой запрос — список с ходовых, в порядке из справочника."""
     makes = CarMake.objects.filter(is_active=True)
+    if onec_models_only():
+        makes = makes.filter(pk__in=selectable_models().values("make_id"))
     parts = tokens(query)
     if parts:
         makes = _ranked(_matching(makes, parts), parts[0], "sort_order", "name")
@@ -84,7 +104,7 @@ def search_models(
     make: CarMake, query: str = "", limit: int = DEFAULT_LIMIT
 ) -> QuerySet:
     """Модели выбранной марки."""
-    models = CarModel.objects.filter(make=make, is_active=True)
+    models = selectable_models().filter(make=make)
     parts = tokens(query)
     if parts:
         models = _ranked(_matching(models, parts), parts[0], "name")
@@ -103,7 +123,7 @@ def search_everything(query: str, limit: int = DEFAULT_LIMIT) -> QuerySet:
         return CarModel.objects.none()
 
     found = _matching(
-        CarModel.objects.filter(is_active=True, make__is_active=True), parts
+        selectable_models(), parts
     ).select_related("make")
     return _ranked(found, parts[0], "make__sort_order", "make__name", "name")[
         : _clamp(limit)

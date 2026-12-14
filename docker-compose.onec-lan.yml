@@ -1,0 +1,21 @@
+# Optional SSH transport for the test 1C publication in the company LAN.
+# Add after production-local; this file does not enable data exchange.
+services:
+  onec-tunnel:
+    build: ./deploy/onec-tunnel
+    restart: unless-stopped
+    ports:
+      - "${ONEC_LAN_BIND_IP:-127.0.0.1}:2223:22"
+    expose:
+      - "18080"
+    volumes:
+      - ./deploy/onec-tunnel/authorized_keys.lan:/home/onecbridge/.ssh/authorized_keys:ro
+      - onec_lan_hostkeys:/etc/ssh/hostkeys
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+volumes:
+  onec_lan_hostkeys:

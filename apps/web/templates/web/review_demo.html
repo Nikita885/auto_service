@@ -1,0 +1,53 @@
+{% extends "web/base.html" %}
+{% block title %}Демонстрация — {{ company.NAME }}{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex,nofollow">{% endblock %}
+{% block content %}
+<article class="card pad stack">
+  <span class="kicker">Демонстрационный кабинет</span>
+  <h1>Добро пожаловать, Демо-клиент</h1>
+  <p>Это отдельный ознакомительный режим с вымышленными данными. Вход, SMS и звонки не требуются. Действия здесь не создают реальные записи, заказы или платежи.</p>
+  <nav class="nav"><a href="#demo-car">Гараж</a><a href="#demo-booking">Мои записи</a><a href="#demo-history">История</a><a href="#demo-login">Вход в приложение</a></nav>
+  <section id="demo-car" class="card pad stack">
+    <h2>Мой автомобиль</h2>
+    <p><strong>Демонстрационный автомобиль — Lada Vesta, 2021</strong></p>
+    <p>Пробег: 45 000 км. Данные не относятся к реальному владельцу.</p>
+  </section>
+  <section id="demo-booking" class="card pad stack">
+    <h2>Моя запись</h2>
+    <p>Замена масла · демонстрационная точка обслуживания</p>
+    <p id="demo-status" role="status" aria-live="polite">Статус: запись подтверждена (пример).</p>
+    <button type="button" class="btn btn-primary" id="demo-cancel">Попробовать отменить запись</button>
+    <button type="button" class="btn" id="demo-reset">Восстановить пример</button>
+  </section>
+  <section id="demo-history" class="card pad stack">
+    <h2>История обслуживания</h2>
+    <details><summary>Пример выполненного обслуживания — замена масла</summary>
+      <p>Работы: замена моторного масла и масляного фильтра. Рекомендация: контролировать уровень масла согласно руководству автомобиля.</p>
+      <p>Это пример отчёта, а не заказ-наряд или кассовый чек.</p>
+    </details>
+  </section>
+  <section id="demo-login" class="card pad stack">
+    <h2>Как устроен вход в рабочее приложение</h2>
+    <p>Пользователь указывает свой телефон и подтверждает владение им кодом из SMS, звонком с кодом или обратным звонком — в зависимости от включённого провайдера. Подтверждение используется для входа в личный кабинет и защиты данных. Сервисные уведомления сопровождают запись на обслуживание.</p>
+    <p>В демонстрационном кабинете проверка телефона не выполняется. Полноценная работа приложения доступна после входа.</p>
+    <a class="btn" href="{% url 'web:app' %}">Открыть приложение</a>
+  </section>
+  <p><a href="{% url 'web:terms' %}">Пользовательское соглашение</a> · <a href="{% url 'web:privacy' %}">Политика конфиденциальности</a></p>
+</article>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ request.csp_nonce }}">
+(() => {
+  const status = document.getElementById('demo-status');
+  const cancel = document.getElementById('demo-cancel');
+  cancel.addEventListener('click', () => {
+    status.textContent = 'Демонстрационная запись отменена. Реальные данные не изменялись.';
+    cancel.disabled = true;
+  });
+  document.getElementById('demo-reset').addEventListener('click', () => {
+    status.textContent = 'Статус: запись подтверждена (пример).';
+    cancel.disabled = false;
+  });
+})();
+</script>
+{% endblock %}

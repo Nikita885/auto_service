@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -47,6 +48,7 @@ from apps.catalog.serializers import (
 )
 from apps.catalog.services import oils as oils_service
 from apps.common.exceptions import ValidationError
+from apps.onec.models import OrderSnapshot
 
 
 def _active_point(point_id) -> ServicePoint:
@@ -147,10 +149,11 @@ class PointSlotsView(APIView):
         point = _active_point(point_id)
         draft = draft_service.get_open_draft(request.user)
         exclude = draft.pk if draft else None
+        service = draft.service if draft and draft.service_point_id == point.pk else None
 
         raw_date = request.query_params.get("date")
         if not raw_date:
-            days = slots_service.available_days(point)
+            days = slots_service.available_days(point, service=service, exclude_draft_id=exclude)
             return Response({"available_days": [d.isoformat() for d in days]})
 
         try:
@@ -160,7 +163,7 @@ class PointSlotsView(APIView):
                 "Дата должна быть в формате YYYY-MM-DD", code="bad_date"
             ) from exc
 
-        slots = slots_service.build_slots(point, day, exclude_draft_id=exclude)
+        slots = slots_service.build_slots(point, day, exclude_draft_id=exclude, service=service)
         return Response(
             {
                 "date": day.isoformat(),
@@ -365,7 +368,10 @@ class BookingViewSet(
         qs = (
             Booking.objects.for_user(self.request.user)
             .select_related("service_point", "service_category", "car", "workplace_order")
-            .prefetch_related("items")
+            .prefetch_related("items", Prefetch(
+                "onec_orders", queryset=OrderSnapshot.objects.filter(current=True),
+                to_attr="current_onec_orders",
+            ))
             .order_by("-start_at")
         )
         if self.action == "retrieve":

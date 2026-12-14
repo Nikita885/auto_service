@@ -24,6 +24,17 @@ def _what(booking) -> str:
 
 
 def booking_created(booking) -> str:
+    if booking.service_point.call_confirmation_required and not booking.confirmed_at:
+        return (
+            f"Заявка на запись: {_when(booking)}. Адрес: {booking.service_point.address}. "
+            f"Мастер позвонит для подтверждения. Код записи: {booking.code}."
+        )
+    if getattr(booking, "visit_kind", "scheduled") == "diagnostic":
+        return (
+            f"Приём автомобиля на диагностику: {_when(booking)}. "
+            f"Адрес: {booking.service_point.address}. "
+            f"Срок ремонта согласуем после осмотра. Код записи: {booking.code}."
+        )
     return (
         f"Вы записаны: {_what(booking)}, {_when(booking)}. "
         f"Адрес: {booking.service_point.address}. "

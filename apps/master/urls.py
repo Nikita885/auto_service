@@ -1,6 +1,8 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from apps.master.finance_views import FinanceView
+from apps.master.schedule import ScheduleView, WorkshopSettingsView
 from apps.master.views import (
     CallQueueView,
     ClientCallsView,
@@ -29,6 +31,10 @@ router.register("oils", MasterOilViewSet, basename="master-oil")
 router.register("walk-in", WalkInViewSet, basename="master-walk-in")
 
 urlpatterns = [
+    path("finance/", FinanceView.as_view(), name="finance"),
+    path("finance/xlsx/", FinanceView.as_view(excel=True), name="finance-xlsx"),
+    path("schedule/", ScheduleView.as_view(), name="schedule"),
+    path("workshop-settings/", WorkshopSettingsView.as_view(), name="workshop-settings"),
     path("metrics/", MetricsView.as_view(), name="metrics"),
     path("calls/", CallQueueView.as_view(), name="calls"),
     path("clients/", ClientSearchView.as_view(), name="client-search"),

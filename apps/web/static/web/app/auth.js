@@ -33,6 +33,7 @@ function Brand() {
 
 export function Auth({ onSignedIn }) {
   const [step, setStep] = useState("phone");
+  const [phoneConsent, setPhoneConsent] = useState(false);
   const [phone, setPhone] = useState("+7");
   const [code, setCode] = useState("");
   const [hint, setHint] = useState("");
@@ -82,11 +83,11 @@ export function Auth({ onSignedIn }) {
   useEffect(() => { if (step === "code" && codeRef.current) codeRef.current.focus(); }, [step]);
 
   async function requestCode(wanted) {
-    if (!phoneComplete(phone) || busy) return;
+    if (!phoneComplete(phone) || busy || !phoneConsent) return;
     setBusy("send");
     setSheet(null);
     const data = await call(() => api.request("/auth/otp/request/", {
-      method: "POST", body: wanted ? { phone, channel: wanted } : { phone }, auth: false,
+      method: "POST", body: { phone, channel: wanted, phone_consent: phoneConsent, consent_version: CONFIG.phoneConsentVersion }, auth: false,
     }));
     setBusy("");
     if (!data) return;
@@ -202,7 +203,14 @@ export function Auth({ onSignedIn }) {
           <input id="phone" class="phone-input" type="tel" inputmode="tel" autocomplete="tel" value=${phone}
             onInput=${(e) => setPhone(formatPhone(e.target.value))} />
         </div>
-        <button class="btn btn-primary btn-block btn-lg" type="submit" disabled=${!phoneComplete(phone) || busy}>
+        <div class="privacy-note">
+          <label class="check" for="phone-consent"><input id="phone-consent" name="phone_consent" type="checkbox"
+            checked=${phoneConsent} onChange=${(e) => setPhoneConsent(e.target.checked)} required />
+            Я даю согласие на обработку номера телефона для регистрации и входа.
+          </label>
+          <a href=${CONFIG.phoneConsentUrl} target="_blank" rel="noopener">Прочитать отдельное согласие</a>
+        </div>
+        <button class="btn btn-primary btn-block btn-lg" type="submit" disabled=${!phoneComplete(phone) || busy || !phoneConsent}>
           ${busy === "send" ? "Подождите…" : "Продолжить"}
         </button>
       </form>
@@ -263,9 +271,9 @@ export function Auth({ onSignedIn }) {
   return html`<main class="screen screen-plain">
     <div class="auth">
       <${Brand} />
-      <p class="privacy-note">Телефон нужен для входа и уведомлений о записи. <a href=${CONFIG.privacyUrl} target="_blank" rel="noopener">Как мы используем данные</a></p>
+      <p class="privacy-note">Телефон нужен для входа и уведомлений о записи. <a href=${CONFIG.privacyUrl} target="_blank" rel="noopener">Как мы используем данные</a>. <a href=${CONFIG.termsUrl} target="_blank" rel="noopener">Пользовательское соглашение</a></p>
       ${content}
-      <p class="legal">Продолжая, вы соглашаетесь с обработкой персональных данных.</p>
+
     </div>
     ${sheet === "invite" && html`<${Sheet} title="Код приглашения" onClose=${() => setSheet(null)}>
       <div class="stack">
@@ -299,29 +307,37 @@ export function Auth({ onSignedIn }) {
 
 /* ------------------------------------------------------------ машина */
 
-/** Поле «марка и модель» с подсказками из справочника.
-
-    Подсказка, а не ограничение: свою машину можно вписать как есть —
-    справочник полным не бывает, и упираться в него на регистрации значит
-    терять клиента. */
+/** Выбор марки и модели из общего справочника. */
 export function CarField({ value, onChange, id }) {
   const inputId = id || "car";
   const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
   const timer = useRef(null);
+  const requestVersion = useRef(0);
+  const [lookupError, setLookupError] = useState(false);
+  const [searched, setSearched] = useState(false);
+  useEffect(() => () => { clearTimeout(timer.current); requestVersion.current += 1; }, []);
 
   function onInput(e) {
     const q = e.target.value;
+    const version = ++requestVersion.current;
     onChange(q);
+    setItems([]);
+    setLookupError(false);
+    setSearched(false);
     clearTimeout(timer.current);
     if (q.trim().length < 2) { setItems([]); return; }
     timer.current = setTimeout(async () => {
       try {
         const found = await api.get("/cars/search/?q=" + encodeURIComponent(q.trim()));
+        if (version !== requestVersion.current) return;
         setItems((found || []).slice(0, 6));
+        setSearched(true);
         setOpen(true);
       } catch (err) {
+        if (version !== requestVersion.current) return;
         setItems([]);
+        setLookupError(true);
       }
     }, 250);
   }
@@ -330,10 +346,13 @@ export function CarField({ value, onChange, id }) {
     <label for=${inputId}>Марка и модель</label>
     <input id=${inputId} autocomplete="off" placeholder="Например, Kia Rio" value=${value}
       onInput=${onInput} onBlur=${() => setTimeout(() => setOpen(false), 150)} />
+    ${CONFIG.onecModelsOnly && html`<p class="hint">Начните вводить марку и выберите модель из списка.</p>`}
+    ${lookupError && html`<p class="hint">Не удалось загрузить модели. Проверьте соединение и повторите поиск.</p>`}
+    ${CONFIG.onecModelsOnly && searched && !items.length && html`<p class="hint">Модель не найдена. Уточните название или обратитесь к мастеру.</p>`}
     ${open && items.length > 0 && html`<div class="suggest" role="listbox">
       ${items.map((item) => html`<button type="button" key=${item.id} role="option"
         onMouseDown=${(e) => e.preventDefault()}
-        onClick=${() => { onChange(item.title, item.id); setOpen(false); }}>${item.title}</button>`)}
+        onClick=${() => { requestVersion.current += 1; clearTimeout(timer.current); onChange(item.title, item.id); setOpen(false); }}>${item.title}</button>`)}
     </div>`}
   </div>`;
 }
@@ -375,6 +394,10 @@ export function Onboarding({ user, onDone }) {
   }
 
   async function finish(skipCar) {
+    if (!skipCar && CONFIG.onecModelsOnly && !modelId) {
+      toast("Выберите модель из списка подсказок.", "error");
+      return;
+    }
     setBusy(true);
     if (!skipCar && (car.trim() || plate.trim())) {
       const saved = await call(() => api.post("/garage/cars/", {

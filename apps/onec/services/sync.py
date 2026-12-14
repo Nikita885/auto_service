@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
@@ -35,7 +34,8 @@ from apps.booking.models import Booking
 from apps.booking.services import booking as booking_service
 from apps.catalog.models import Service
 from apps.common.exceptions import DomainError, UnavailableError, ValidationError
-from apps.onec.models import BookingSync
+from apps.onec.models import BookingSync, CatalogRecord
+from apps.onec.services.order_snapshots import observe
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +97,12 @@ def _visible(user: User):
     allowed = user.accessible_point_ids()
     if allowed is not None:
         queryset = queryset.filter(service_point_id__in=allowed)
+    point_ids = settings.ONEC.get("POINT_IDS")
+    if point_ids is not None:
+        queryset = queryset.filter(service_point_id__in=point_ids)
+    created_from = settings.ONEC.get("BOOKINGS_CREATED_FROM")
+    if created_from is not None:
+        queryset = queryset.filter(created_at__gte=created_from)
     return queryset
 
 
@@ -149,12 +155,20 @@ def local(booking: Booking, value: datetime) -> str:
     return value.astimezone(booking.service_point.tz).strftime(LOCAL_FORMAT)
 
 
+def _catalog_ref(kind, **link):
+    record = CatalogRecord.objects.filter(
+        kind=kind, is_group=False, deleted=False, suppressed=False, issue="", **link,
+    ).first()
+    return str(record.ref) if record else ""
+
+
 def snapshot(booking: Booking) -> dict:
     """Запись так, как её заводит 1С: заявка, клиент, машина, позиции."""
     point = booking.service_point
     car = booking.car
     sync = getattr(booking, "onec_sync", None)
     return {
+        "catalog_protocol": 2,
         "id": str(booking.pk),
         "version": version_of(booking),
         "code": booking.code,
@@ -162,14 +176,22 @@ def snapshot(booking: Booking) -> dict:
         "status_title": booking.get_status_display(),
         "start": local(booking, booking.start_at),
         "end": local(booking, booking.end_at),
+        "post_number": booking.post_number,
+        "visit_kind": booking.visit_kind,
+        "post_released": bool(booking.released_at and booking.status == BookingStatus.IN_PROGRESS),
         "created_at": local(booking, booking.created_at),
         "point": {"id": str(point.pk), "name": point.name, "address": point.address},
         "client": {
+            "ref": _catalog_ref("client", user_id=booking.user_id, is_shared=False),
             "id": str(booking.user_id),
             "name": booking.client_name,
             "phone": booking.client_phone,
         },
         "car": {
+            "id": str(car.pk) if car else "",
+            "ref": _catalog_ref("vehicle", car_id=car.pk) if car else "",
+            "model_ref": _catalog_ref("model", model_id=car.model_id)
+            if car and car.model_id else "",
             "title": booking.car_model,
             "plate": booking.car_plate,
             "vin": car.vin if car else "",
@@ -182,6 +204,7 @@ def snapshot(booking: Booking) -> dict:
         "services": [
             {
                 "id": str(item.service_id),
+                "ref": str(item.onec_ref) if item.onec_ref else "",
                 "title": item.title,
                 "category": item.category_title,
                 "price": str(item.price),
@@ -290,19 +313,39 @@ def _plain(name: str) -> str:
 
 
 def _order_done(order: dict) -> bool:
-    return (order.get("state") or "") in DONE_ORDER_STATES or bool(order.get("receipt_number"))
+    return (order.get("state") or "") in DONE_ORDER_STATES or (
+        "composition" not in order and bool(order.get("receipt_number"))
+    )
+
+
+def needs_work_transition(booking: Booking, order: dict | None) -> bool:
+    """Explicit 1C work state is actionable even on an already-read draft version."""
+    return bool(
+        order and not order.get("deleted")
+        and not _order_done(order)
+        and _plain(order.get("state") or "") == "в работе"
+        and booking.status == BookingStatus.PENDING
+    )
+
+
+def needs_completion(booking: Booking, order: dict | None) -> bool:
+    return bool(
+        order and not order.get("deleted") and _order_done(order)
+        and (order.get("posted") or order.get("composition") is not None)
+        and booking.status in ACTIVE_BOOKING_STATUSES
+    )
 
 
 def _apply_one(user: User, item: dict) -> list[str]:
     """Перевести запись по правкам из 1С. Вернуть, что сделали."""
-    booking = booking_service.get_for_master(user, item["id"])
+    visible = booking_service.get_for_master(user, item["id"])
+    booking = Booking.objects.select_for_update().get(pk=visible.pk)
     sync = _sync_for(booking)
     request = item.get("request") or {}
     order = item.get("order") or {}
     done: list[str] = []
 
     request_changed = bool(request) and request.get("version", "") != sync.request_version
-    order_changed = bool(order) and order.get("version", "") != sync.order_version
 
     if order:
         sync.order_ref = order.get("ref") or None
@@ -313,6 +356,10 @@ def _apply_one(user: User, item: dict) -> list[str]:
         sync.receipt_number = (order.get("receipt_number") or "")[:32]
         if order.get("paid_at"):
             sync.paid_at = sync.paid_at or _parse_local(booking, order["paid_at"])
+    elif "orders" in item and not item["orders"]:
+        sync.order_ref = None
+        sync.order_number = sync.order_state = sync.order_version = sync.receipt_number = ""
+        sync.order_total = sync.paid_total = sync.paid_at = None
     if request.get("number"):
         sync.request_number = request["number"][:32]
 
@@ -329,24 +376,23 @@ def _apply_one(user: User, item: dict) -> list[str]:
                 done.append("rescheduled")
 
     booking.refresh_from_db()
-    live_order = order and not order.get("deleted") and order.get("posted")
-    if order_changed and live_order and booking.status in ACTIVE_BOOKING_STATUSES:
-        if _order_done(order):
-            service_id = None
-            if not booking.items.exists():
-                service_id = _service_from_lines(booking, order.get("lines") or [])
-            total = Decimal(order.get("total") or 0)
-            booking_service.complete(
-                user,
-                booking.pk,
-                final_price=total if total > 0 else None,
-                reason=f"Итог по заказ-наряду {sync.order_number} в 1С",
-                service_id=service_id,
-            )
-            done.append("completed")
-        elif booking.status == BookingStatus.PENDING:
-            booking_service.start_work(user, booking.pk)
-            done.append("started")
+    if needs_completion(booking, order):
+        service_id = None
+        if not booking.items.exists() and order.get("composition") is None:
+            service_id = _service_from_lines(booking, order.get("lines") or [])
+        booking_service.complete_from_onec(
+            user, booking,
+            final_price=order.get("total"),
+            reason=f"Итог по заказ-наряду {sync.order_number} в 1С",
+            service_id=service_id,
+        )
+        done.append("completed")
+    # A recorded explicit work state is independent of accounting posting.
+    # Draft/unknown states do not start repairs; final website statuses stay final.
+    # Keep normal confirmation, occupancy and checkout safeguards.
+    if needs_work_transition(booking, order):
+        booking_service.start_work(user, booking.pk)
+        done.append("started")
 
     sync.request_version = (request.get("version") or sync.request_version)[:64]
     sync.order_version = (order.get("version") or sync.order_version)[:64]
@@ -364,6 +410,8 @@ def apply_changes(user: User, items: list[dict]) -> list[dict]:
     results = []
     for item in items:
         try:
+            visible = booking_service.get_for_master(user, item["id"])
+            observe(visible.pk, item)
             with transaction.atomic():
                 applied = _apply_one(user, item)
             results.append({"id": str(item["id"]), "ok": True, "applied": applied})

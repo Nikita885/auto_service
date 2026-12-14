@@ -14,5 +14,5 @@
 
     <!-- Домен ссылок-приглашений для App Links. Только основной: проверка
          assetlinks.json за редиректы не ходит. -->
-    <string name="invite_host" translatable="false">moi-servis.ru</string>
+    <string name="invite_host" translatable="false">mautoservice.ru</string>
 </resources>

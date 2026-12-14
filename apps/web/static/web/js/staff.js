@@ -35,9 +35,6 @@
     services: null,
     servicePoint: null,
     categoryId: null,
-    // Очередь «Кому позвонить» — перечитывается вместе со сменой, чтобы
-    // счётчик на вкладке не врал.
-    calls: [],
   };
 
   const STATUS_BADGE = {
@@ -117,6 +114,12 @@
     $("#auth-section").hidden = inside;
     $("#workspace").hidden = !inside;
     $("#btn-signout").hidden = !inside;
+    const financeTab = $('[data-tab="finance"]');
+    if (financeTab) financeTab.hidden = state.me?.role !== "admin";
+    if (state.me?.role !== "admin" && financeTab?.getAttribute("aria-selected") === "true") {
+      openTab("shift");
+    }
+    if (!inside) window.Finance?.clear();
 
     const badge = $("#me-badge");
     badge.hidden = !inside;
@@ -129,7 +132,14 @@
   async function enterWorkspace() {
     renderAuthState();
     await loadPoints();
-    await reload();
+    const navigation=$(".header .nav");
+    if(navigation && $(".ws-tabs"))navigation.replaceChildren($(".ws-tabs"));
+    const mark=$(".header .brand-mark");if(mark)mark.textContent="М";
+    const brand=$(".header .brand > span:nth-child(2)");
+    if(brand && !$("#cal-brand-point"))brand.append(el("small",{id:"cal-brand-point",text:"Мастерская"}));
+
+    await window.WorkshopCalendar.init({api,guard,el,toast,onBook:openWalkIn,onClient:openClientCard,onEdit:openEditBooking,onFinish:openCheckout});
+    await reload(false);
     openSocket();
     if (state.onReady) state.onReady({ api, points: state.points });
   }
@@ -166,18 +176,18 @@
     return params;
   }
 
-  async function reload() {
+  async function reload(refreshCalendar=true) {
     const params = filters();
 
     const [list, summary] = await Promise.all([
       guard(() => api.get("/master/bookings/?" + params.toString())),
       guard(() => api.get("/master/bookings/summary/?" + summaryParams().toString())),
       loadLive(),
-      loadCalls(),
     ]);
 
     if (list) renderRows(list.results);
     if (summary) renderSummary(summary);
+    if (refreshCalendar && !$("[data-panel=shift]").hidden) window.WorkshopCalendar?.reload();
   }
 
   function summaryParams() {
@@ -190,7 +200,6 @@
   function renderSummary(summary) {
     // Полоса, а не четыре больших карточки: мастеру нужны цифры одним
     // взглядом над таблицей, а не половина экрана до первой записи.
-    renderCallQueue();
     const kpis = [
       ["Всего", fmt.number(summary.total)],
       ["Ждут", fmt.number(summary.pending)],
@@ -242,7 +251,7 @@
           // local_time приходит от сервера в часовом поясе точки: браузер
           // мастера может стоять в другом регионе, и его время тут ни при чём.
           el("div", { class: "cell-main", text: booking.local_time.split(" ")[1] }),
-          el("div", { class: "cell-sub mono", text: booking.code }),
+          el("div", { class: "cell-sub mono", text: booking.code + (booking.post_number ? " · пост " + booking.post_number : "") }),
           isNext ? el("span", { class: "next-tag", text: "Следующая" }) : null,
         ]),
         el("td", { "data-label": "Клиент и машина" }, [
@@ -256,7 +265,7 @@
           // «Подберите на месте»: клиент ждёт звонка — мастер выбирает услугу
           // вместе с ним (решение заказчика: в течение 30 минут в рабочее время).
           isWaitingCall(booking)
-            ? el("span", { class: "badge badge-warn", text: "Позвонить, подобрать услугу" })
+            ? el("span", { class: "badge badge-warn", text: "Нужно выбрать услугу" })
             : el("div", { text: booking.service_title }),
           el("div", { class: "cell-sub", text: [
             booking.category_title,
@@ -286,32 +295,6 @@
         el("td", { class: "num nowrap", "data-label": "" }, [rowActions(booking)]),
       ]));
     });
-  }
-
-  /** «Кому позвонить» — строкой над сводкой: это дело на сейчас, а не
-      цифра дня. Самое срочное — словами, остальное — числом и ссылкой на
-      вкладку со всей очередью. */
-  function renderCallQueue() {
-    const calls = state.calls || [];
-    let note = $("#call-queue");
-    if (!note) {
-      note = el("div", { class: "note note-warn", id: "call-queue", role: "status" });
-      $("#summary").before(note);
-    }
-    note.hidden = !calls.length;
-    if (!calls.length) return;
-    const first = calls[0];
-    note.innerHTML = icon("phone");
-    note.append(el("span", {
-      // Строчной — только первая буква: в подсказке бывает название
-      // категории, и «замена масла» с маленькой читается как опечатка.
-      text: "Позвонить: " + (first.client_name || first.client_phone) + " — " +
-        first.hint.charAt(0).toLowerCase() + first.hint.slice(1) +
-        (calls.length > 1 ? ". И ещё " + (calls.length - 1) + " в очереди." : "."),
-    }), el("button", {
-      class: "btn btn-sm", type: "button", text: "Кому позвонить",
-      onClick: () => openTab("calls"),
-    }));
   }
 
   /** Баллы клиента до расчёта: сколько есть и сколько можно списать в этот
@@ -557,7 +540,13 @@
       box.append(btn("Выбрать услугу", "btn-primary", () => openSetService(booking)));
     }
     // Главное действие по статусу — одно и первое: «в работу», потом «выполнено».
-    if (booking.status === "pending" && !isWaitingCall(booking)) {
+    if (booking.status === "pending" && booking.confirmation_required) {
+      box.append(btn("Подтвердить звонок", "btn-primary", async () => {
+        const yes = await ask({title:"Вы связались с клиентом?",text:"Подтвердите, что клиент согласовал услугу и время приезда.",confirmLabel:"Звонок выполнен — подтверждено"});
+        if(yes) await post("/master/schedule/",{booking:booking.id,confirm_call:true},"Запись подтверждена");
+      }));
+    }
+    if (booking.status === "pending" && !booking.confirmation_required && !isWaitingCall(booking)) {
       box.append(btn("В работу", "btn-primary", () => post(base + "start/", {}, "Запись в работе")));
     }
     if (booking.status === "in_progress") {
@@ -753,7 +742,7 @@
     // carId — машина клиента, выбранная кнопкой из подсказки. Пусто —
     // машину описывают поля «Машина» и «Госномер», сервер найдёт её среди
     // машин клиента по номеру или добавит новую.
-    const form = { slot: null, filled: {}, carId: null };
+    const form = { slot: prefill?.start || null, filled: {}, carId: null };
     const input = (id, attrs) => el("input", Object.assign({ id }, attrs));
     const field = (label, control, extra) =>
       el("div", { class: "field" + (extra ? " " + extra : "") }, [
@@ -764,6 +753,19 @@
     const phoneHint = el("span", { class: "hint", text: "Есть в базе — имя и машина подставятся." });
     const name = input("wi-name", { placeholder: "Как обращаться", autocomplete: "off" });
     const car = input("wi-car", { placeholder: "Марка и модель", autocomplete: "off" });
+    const modelOptions = el("div", { class: "choice-row", role: "group", "aria-label": "Модели из 1С" });
+    let modelId = null, modelSearch = 0;
+    car.addEventListener("input", async () => {
+      modelId = null;
+      const sequence = ++modelSearch;
+      if (car.value.trim().length < 2) { modelOptions.replaceChildren(); return; }
+      const rows = await guard(() => api.get("/cars/search/?q=" + encodeURIComponent(car.value.trim()) + "&limit=8"));
+      if (sequence !== modelSearch || !rows) return;
+      modelOptions.replaceChildren(...rows.map(row => el("button", {
+        class: "btn btn-sm", type: "button", text: row.title || row.name,
+        onClick: () => { modelId = row.id; car.value = row.title || row.name; modelOptions.replaceChildren(); },
+      })));
+    });
     const plate = input("wi-plate", { placeholder: "Необязательно", autocomplete: "off" });
     const carChoice = el("div", { class: "choice-row", role: "group", "aria-label": "Машина клиента" });
     const carChoiceField = el("div", { class: "field field-wide", hidden: true }, [
@@ -773,6 +775,9 @@
     /* Выбор машины кнопкой подставляет её в поля; правка полей руками
        значит «другая машина» — выбор снимается. */
     function pickCar(chosen) {
+      modelId = null;
+      modelSearch++;
+      modelOptions.replaceChildren();
       form.carId = chosen ? chosen.id : null;
       $$("button", carChoice).forEach((b) =>
         b.setAttribute("aria-pressed", String(b.dataset.car === (chosen ? chosen.id : ""))));
@@ -812,13 +817,52 @@
     const point = el("select", { id: "wi-point" },
       points.map((p) => el("option", { value: p.id, text: p.name })));
     const service = el("select", { id: "wi-service" });
+    const post = el("select", { id: "wi-post" });
+    const minutes = input("wi-minutes", { type: "number", min: "5", max: "1440", step: "5", placeholder: "По услуге" });
+    const kind = el("select", { id: "wi-kind" }, [
+      el("option", { value: "scheduled", text: "Ко времени" }),
+      el("option", { value: "diagnostic", text: "Приём на диагностику — срок ремонта после осмотра" }),
+    ]);
+    function scheduleOptions() {
+      const params = new URLSearchParams();
+      if (post.value) params.set("post_number", post.value);
+      if (minutes.value) params.set("minutes", minutes.value);
+      if (service.value) params.set("service", service.value);
+      return "&" + params;
+    }
+    function configurePosts() {
+      const current = points.find(p => p.id === point.value);
+      post.replaceChildren(el("option", { value: "", text: "Первый свободный" }));
+      if (current?.split_posts) {
+        for (let n = 1; n <= current.posts_count; n++) post.append(el("option", { value: String(n), text: "Пост " + n }));
+      }
+      post.disabled = !current?.split_posts;
+      minutes.disabled = !current?.split_posts;
+      kind.disabled = !current?.split_posts;
+    }
+    if (prefill?.pointId) point.value = prefill.pointId;
+    configurePosts();
+    if (prefill?.post) post.value = String(prefill.post);
+    if (prefill?.start && prefill?.end) minutes.value = String(Math.round((new Date(prefill.end)-new Date(prefill.start))/60000));
     const date = input("wi-date", { type: "date", value: fmt.isoDate(), min: fmt.isoDate() });
     const slotBox = el("div", { class: "slot-grid", role: "group", "aria-label": "Свободное время" });
     const comment = input("wi-comment", { placeholder: "Необязательно", maxlength: "500" });
+    const pausedRows = prefill?.paused || [];
+    const continuation = el("select", {id:"wi-continuation"}, [
+      el("option", {value:"",text:"Новая запись"}),
+      ...pausedRows.map(row=>el("option",{value:row.id,text:"Продолжить: "+[row.client_name,row.car_model,row.car_plate].filter(Boolean).join(" · ")})),
+    ]);
+    continuation.onchange=()=>{
+      const row=pausedRows.find(item=>item.id === continuation.value);
+      [phone,name,car,plate,service,point,kind].forEach(box=>{box.disabled=Boolean(row);});
+      if(row){phone.value=row.client_phone;name.value=row.client_name;car.value=row.car_model;plate.value=row.car_plate;kind.value=row.visit_kind;}
+      save.textContent=row?"Продолжить ремонт":"Записать";
+    };
 
     /* Клиент по номеру: подставляем, но не затираем то, что мастер уже ввёл. */
     let lookedUp = "";
     async function lookup() {
+      if (continuation.value) return;
       const raw = phone.value.trim();
       if (raw.replace(/\D/g, "").length < 10 || raw === lookedUp) return;
       lookedUp = raw;
@@ -879,7 +923,7 @@
       form.slot = null;
       slotBox.innerHTML = "";
       const data = await guard(() => api.get(
-        "/master/walk-in/slots/?service_point=" + point.value + "&date=" + (date.value || fmt.isoDate())));
+        "/master/walk-in/slots/?service_point=" + point.value + "&date=" + (date.value || fmt.isoDate()) + scheduleOptions()));
       if (!data) return;
       if (!data.slots.length) {
         slotBox.append(el("p", { class: "hint", text: "На этот день свободного времени нет." }));
@@ -901,22 +945,29 @@
     /* Первый день, где у точки есть свободное время: вечером «сегодня» уже
        пусто, и мастер не должен листать календарь, чтобы это понять. */
     async function pickFirstDay() {
-      const data = await guard(() => api.get("/master/walk-in/slots/?service_point=" + point.value));
+      const data = await guard(() => api.get("/master/walk-in/slots/?service_point=" + point.value + scheduleOptions()));
       if (data && data.available_days.length) date.value = data.available_days[0];
       await loadSlots();
     }
 
-    point.onchange = () => { loadOptions(); pickFirstDay(); };
+    point.onchange = async () => { configurePosts(); await loadOptions(); await pickFirstDay(); };
+    service.onchange = () => { if (!prefill?.start) loadSlots(); };
+    post.onchange = loadSlots;
+    minutes.onchange = loadSlots;
+    kind.onchange = () => { if (kind.value === "diagnostic") post.value = "2"; loadSlots(); };
     date.onchange = loadSlots;
 
     const body = el("div", { class: "form-grid" }, [
+      pausedRows.length ? field("Оформление",continuation,"field-wide") : null,
       el("div", { class: "field" }, [el("label", { for: "wi-phone", text: "Телефон" }), phone, phoneHint]),
       field("Имя", name),
       carChoiceField,
       field("Машина", car),
+      el("div", { class: "field field-wide" }, [modelOptions]),
       field("Госномер", plate),
       field("Адрес", point),
       field("Услуга", service),
+      field("Пост", post), field("Занять на, мин", minutes), field("Тип приёма", kind),
       el("div", { class: "field field-wide" }, [
         el("label", { for: "wi-date", text: "День и время" }),
         el("div", { class: "stack-sm" }, [date, slotBox]),
@@ -934,19 +985,30 @@
     cancel.onclick = dlg.close;
 
     save.onclick = async () => {
+      const continued=pausedRows.find(row=>row.id === continuation.value);
       const missing = [
         [!phone.value.trim(), "телефон"], [!name.value.trim(), "имя"],
-        [!service.value, "услугу"], [!form.slot, "время"],
+        [!continued && !service.value, "услугу"], [!form.slot, "время"],
       ].filter(([bad]) => bad).map(([, label]) => label);
       if (missing.length) { toast("Укажите: " + missing.join(", ") + ".", "error"); return; }
 
       save.disabled = true;
       try {
-        const booking = await api.post("/master/bookings/", {
+        const booking = continued ? await api.post("/master/schedule/",{
+          booking:continued.id,expected_version:continued.version,
+          post_number:Number(post.value),start_at:form.slot,
+          end_at:new Date(new Date(form.slot).getTime()+Number(minutes.value)*60000).toISOString(),
+          visit_kind:continued.visit_kind,reservation_id:prefill?.reservationId || null,
+        }) : await api.post("/master/bookings/", {
           phone: phone.value.trim(), full_name: name.value.trim(),
           car_model: car.value.trim(), car_plate: plate.value.trim().toUpperCase(),
           car_id: form.carId,
+          car_model_id: modelId,
+          reservation_id: prefill?.reservationId || null,
           service_point: point.value, service: service.value, start_at: form.slot,
+          post_number: post.value ? Number(post.value) : null,
+          duration_minutes: minutes.value ? Number(minutes.value) : null,
+          visit_kind: kind.disabled ? "scheduled" : kind.value,
           comment: comment.value.trim(),
         });
         dlg.close();
@@ -974,7 +1036,11 @@
     }
     phone.focus();
     loadOptions();
-    pickFirstDay();
+    if (prefill?.start) {
+      const zone=points.find(p=>p.id === point.value)?.timezone || "Asia/Yekaterinburg";
+      date.value=localInput(prefill.start,zone).slice(0,10);
+      slotBox.append(el("p",{class:"hint",text:"Выбрано в календаре: пост "+post.value+" · "+localInput(prefill.start,zone).replace("T"," ")+" — "+scheduleTime(prefill.end,zone)}));
+    } else pickFirstDay();
   }
 
   /* -------------------------------------------------------------- услуги */
@@ -989,8 +1055,9 @@
   ];
 
   async function loadServices() {
+    const request = state.serviceRequest = (state.serviceRequest || 0) + 1;
     const data = await guard(() => api.get("/master/service-categories/"));
-    if (!data) return;
+    if (!data || request !== state.serviceRequest) return;
     state.services = data;
 
     const select = $("#s-point");
@@ -1005,18 +1072,29 @@
 
   const pointCategories = () => (state.services ? state.services.categories : [])
     .filter((c) => c.service_point === state.servicePoint);
+  const catalogMoney = (value) => new Intl.NumberFormat("ru-RU", {
+    style: "currency", currency: "RUB", minimumFractionDigits: 0, maximumFractionDigits: 2,
+  }).format(Number(value) || 0);
 
   function renderServices() {
     if (!state.services) return;
-    const showInactive = $("#s-inactive").checked;
+    const status = $("#s-state").value;
+    const source = $("#s-source").value;
     const query = $("#s-search").value.trim().toLowerCase();
-    const categories = pointCategories().filter((c) => showInactive || c.is_active);
-    if (!categories.some((c) => c.id === state.categoryId)) {
-      state.categoryId = categories.length ? categories[0].id : null;
+    const categories = pointCategories();
+    if (state.categoryId && !categories.some((c) => c.id === state.categoryId)) {
+      state.categoryId = null;
     }
+    const sync = state.services.service_sync || {};
+    $("#s-sync").textContent = sync.last_error ? "Не удалось обновить справочник: " + sync.last_error
+      : sync.last_success_at ? "Услуги 1С обновлены: " + fmt.dateTime(sync.last_success_at) + ". Проверка изменений — каждую минуту."
+        : "Ожидается первая синхронизация услуг из 1С.";
 
     const list = $("#s-categories");
     list.innerHTML = "";
+    list.append(el("button", { class: "btn", type: "button", text: "Все услуги",
+      "aria-pressed": String(!state.categoryId),
+      onClick: () => { state.categoryId = null; renderServices(); } }));
     if (!categories.length) {
       list.append(el("p", { class: "hint", text: state.services.points.length
         ? "Категорий пока нет — заведите первую: «Замена масла», «Шиномонтаж», «Мойка»."
@@ -1031,7 +1109,7 @@
       }, [
         el("span", { class: "cell-main", text: category.name }),
         el("span", { class: "cell-sub", text: category.is_active
-          ? active + " " + fmt.plural(active, "услуга", "услуги", "услуг")
+          ? category.services.length + " всего · " + active + " в работе"
           : "выключена" }),
       ]);
       pick.onclick = () => { state.categoryId = category.id; renderServices(); };
@@ -1044,17 +1122,20 @@
     });
 
     $("#btn-add-service").disabled = !state.categoryId;
+    $("#btn-add-service").title = state.categoryId ? "" : "Для добавления услуги выберите группу слева";
     const category = categories.find((c) => c.id === state.categoryId);
-    const rows = (category ? category.services : []).filter((s) =>
-      (showInactive || s.is_active) && (!query || s.name.toLowerCase().includes(query)));
+    const rows = (category ? category.services : categories.flatMap((c) => c.services)).filter((s) =>
+      (status === "all" || (status === "active" ? s.is_active : !s.is_active))
+      && (source === "all" || (source === "onec" ? s.onec_managed : !s.onec_managed))
+      && (!query || [s.name, s.onec_name, s.onec_code].join(" ").toLowerCase().includes(query)));
 
     const tbody = $("#s-rows");
     tbody.innerHTML = "";
     if (!rows.length) {
       tbody.append(el("tr", { class: "row-empty" }, [
-        el("td", { colspan: "6" }, [empty(
-          !category ? "Выберите или заведите категорию."
-            : query ? "Ничего не нашлось."
+        el("td", { colspan: "5" }, [empty(
+          query || status !== "all" || source !== "all" ? "По этим фильтрам услуг нет."
+            : !categories.length ? "Каталог ещё не загружен."
               : "В этой категории пока нет услуг — добавьте первую.", "drop")]),
       ]));
       return;
@@ -1063,15 +1144,15 @@
       tbody.append(el("tr", { class: service.is_active ? "" : "is-muted" }, [
         el("td", { "data-label": "Услуга" }, [
           el("div", { class: "cell-main", text: service.name }),
+          el("div", { class: "cell-sub", text: service.onec_managed
+            ? "1С · " + service.onec_code + (service.onec_deleted ? " · удалена или недоступна в 1С" : "")
+            : "Без связи с 1С" }),
+          service.onec_name && service.onec_name !== service.name
+            ? el("div", { class: "cell-sub", text: "В 1С: " + service.onec_name }) : null,
+          el("div", { class: "cell-sub", text: service.client_visible ? "Доступна в приложении" : "Недоступна в приложении" }),
           service.description ? el("div", { class: "cell-sub", text: service.description }) : null,
         ]),
-        el("td", { class: "num", "data-label": "Цена", text: fmt.money(service.price) }),
-        el("td", { class: "num", "data-label": "Из них материал" }, [
-          el("div", { text: Number(service.material_price) ? fmt.money(service.material_price) : "—" }),
-          Number(service.material_price)
-            ? el("div", { class: "cell-sub", text: "работа " + fmt.money(service.work_price) })
-            : null,
-        ]),
+        el("td", { class: "num", "data-label": "Цена", text: catalogMoney(service.price) }),
         el("td", { "data-label": "Количество" }, [
           service.is_limited ? quantityInput(service) : el("span", { class: "cell-sub", text: "без учёта" }),
         ]),
@@ -1108,11 +1189,14 @@
   }
 
   function activeToggle(service) {
-    const box = el("input", { type: "checkbox", checked: service.is_active, "aria-label": "В работе: " + service.name });
+    const box = el("input", { type: "checkbox", checked: service.is_active, disabled: service.onec_deleted,
+      "aria-label": "В работе: " + service.name });
     box.onchange = async () => {
+      box.disabled = true;
       const ok = await patchService(service, { is_active: box.checked });
-      if (!ok) { box.checked = !box.checked; return; }
-      service.is_active = ok.is_active;
+      box.disabled = !!service.onec_deleted;
+      if (!ok) { box.checked = service.is_active; return; }
+      Object.assign(service, ok);
       renderServices();
     };
     return el("label", { class: "check" }, [box, el("span", { text: box.checked ? "да" : "нет" })]);
@@ -1139,11 +1223,10 @@
     const point = state.services.points.find((p) => p.id === pointId);
 
     const name = el("input", { id: "cat-name", value: isNew ? "" : category.name, placeholder: "Например: Шиномонтаж", maxlength: "120" });
+    if (!isNew && category.services.some((service) => service.onec_managed)) name.readOnly = true;
     const order = el("input", { id: "cat-order", type: "number", min: "0", step: "1", value: String(isNew ? 100 : category.sort_order) });
     const kind = el("select", { id: "cat-kind" }, JOURNAL_KINDS.map(([value, label]) =>
       el("option", { value, text: label, selected: (isNew ? "other" : category.journal_kind) === value })));
-    const [onSiteField, onSite] = checkField("cat-on-site", "Можно записаться, не выбрав услугу",
-      isNew ? true : category.allow_on_site, "Клиент выберет «подберите на месте», мастер перезвонит и подберёт услугу.");
     const [activeField, active] = checkField("cat-active", "Включена — видна клиенту", isNew ? true : category.is_active);
 
     const body = el("div", { class: "form-grid" }, [
@@ -1151,7 +1234,7 @@
       formField("cat-order", "Порядок показа", order),
       formField("cat-kind", "Вид в дневнике клиента", kind, "field-wide"),
       el("p", { class: "hint field-wide", text: "Напоминание о замене масла у клиента двигают только категории вида «Замена масла»." }),
-      onSiteField, activeField,
+      activeField,
     ]);
     const save = el("button", { class: "btn btn-primary", type: "button", text: isNew ? "Добавить" : "Сохранить" });
     const cancel = el("button", { class: "btn", type: "button", text: "Отмена" });
@@ -1165,7 +1248,7 @@
       if (!name.value.trim()) { toast("Назовите категорию.", "error"); return; }
       const payload = {
         name: name.value.trim(), sort_order: Math.max(0, Math.floor(Number(order.value) || 0)),
-        journal_kind: kind.value, allow_on_site: onSite.checked, is_active: active.checked,
+        journal_kind: kind.value, allow_on_site: isNew ? false : category.allow_on_site, is_active: active.checked,
       };
       if (isNew) payload.service_point = pointId;
       save.disabled = true;
@@ -1189,31 +1272,28 @@
     if (!category) { toast("Сначала выберите категорию.", "error"); return; }
 
     const name = el("input", { id: "svc-name", value: isNew ? "" : service.name, maxlength: "160", placeholder: "Например: Шиномонтаж R16" });
-    const price = el("input", { id: "svc-price", type: "number", min: "0", step: "1", inputmode: "numeric", value: isNew ? "" : String(Math.round(service.price)) });
-    const material = el("input", { id: "svc-material", type: "number", min: "0", step: "1", inputmode: "numeric", value: isNew ? "0" : String(Math.round(service.material_price)) });
+    const price = el("input", { id: "svc-price", type: "number", min: "0", step: "0.01", inputmode: "decimal", value: isNew ? "" : Number(service.price).toFixed(2) });
+    const minutes = el("input", { id: "svc-minutes", type: "number", min: "0", max: "720", step: "5", value: String(service?.duration_minutes || 0) });
+    const buffer = el("input", { id: "svc-buffer", type: "number", min: "0", max: "120", step: "5", value: String(service?.buffer_minutes || 0) });
+    const [onlineField, online] = checkField("svc-online", "Можно записаться онлайн на точное время", isNew ? true : service.online_bookable !== false);
+
     const description = el("input", { id: "svc-description", maxlength: "500", value: isNew ? "" : service.description, placeholder: "Необязательно" });
     const order = el("input", { id: "svc-order", type: "number", min: "0", step: "1", value: String(isNew ? 100 : service.sort_order) });
     const quantity = el("input", { id: "svc-quantity", type: "number", min: "0", step: "1", inputmode: "numeric", value: String(isNew ? 0 : service.quantity) });
     const [limitedField, limited] = checkField("svc-limited", "Количество ограничено",
       isNew ? false : service.is_limited, "Ведём остаток: услуга пропадает у клиента, когда он кончился. Мойку не отмечайте.");
     const quantityField = formField("svc-quantity", "Остаток сейчас", quantity);
-    const [activeField, active] = checkField("svc-active", "Включена в работу — видна клиенту", isNew ? true : service.is_active);
-    const workText = el("span", { class: "hint" });
-
-    const refresh = () => {
-      quantityField.hidden = !limited.checked;
-      const p = Number(price.value) || 0;
-      const m = Number(material.value) || 0;
-      workText.textContent = m > p ? "Материал не может стоить больше услуги." : "Работа: " + fmt.money(p - m);
-      workText.classList.toggle("hint-error", m > p);
-    };
-    [price, material].forEach((box) => { box.oninput = refresh; });
+    const [activeField, active] = checkField("svc-active", "Включена в работу на этой точке", isNew ? true : service.is_active);
+    if (!isNew && service.onec_managed) name.readOnly = true;
+    if (!isNew && service.onec_deleted) active.disabled = true;
+    const refresh = () => { quantityField.hidden = !limited.checked; };
     limited.onchange = refresh;
 
     const body = el("div", { class: "form-grid" }, [
       formField("svc-name", "Название", name, "field-wide"),
       formField("svc-price", "Цена, ₽ — её называете клиенту", price),
-      el("div", { class: "field" }, [el("label", { for: "svc-material", text: "Из них материал, ₽" }), material, workText]),
+      formField("svc-minutes", "Время работы, мин (0 — онлайн-запись закрыта)", minutes),
+      formField("svc-buffer", "Запас времени, мин", buffer), onlineField,
       formField("svc-description", "Описание", description),
       formField("svc-order", "Порядок показа", order),
       limitedField, quantityField, activeField,
@@ -1228,10 +1308,10 @@
     cancel.onclick = dlg.close;
     save.onclick = async () => {
       if (!name.value.trim() || price.value === "") { toast("Укажите название и цену.", "error"); return; }
-      if ((Number(material.value) || 0) > Number(price.value)) { toast("Материал не может стоить больше услуги.", "error"); return; }
       const payload = {
         name: name.value.trim(), description: description.value.trim(),
-        price: String(Math.round(Number(price.value))), material_price: String(Math.round(Number(material.value) || 0)),
+        price: Number(price.value).toFixed(2),
+        duration_minutes: Number(minutes.value), buffer_minutes: Number(buffer.value), online_bookable: online.checked,
         is_limited: limited.checked, quantity: Math.max(0, Math.floor(Number(quantity.value) || 0)),
         is_active: active.checked, sort_order: Math.max(0, Math.floor(Number(order.value) || 0)),
       };
@@ -1318,7 +1398,7 @@
     const [d, m, y] = booking.local_time.split(" ")[0].split(".");
     $("#f-date").value = y + "-" + m + "-" + d;
     $("#f-search").value = booking.code;
-    openTab("shift");
+    openTab("clients");
     reload();
   }
 
@@ -1383,207 +1463,14 @@
         : hint("Звонков ещё не было")),
     ]);
 
-    const callNow = el("a", { class: "btn", href: "tel:" + c.phone, text: "Позвонить" });
-    const markCall = el("button", { class: "btn", type: "button", text: "Отметить звонок" });
     const book = el("button", { class: "btn btn-primary", type: "button", text: "Записать" });
     const dlg = App.dialog({
       title: c.full_name || "Клиент без имени",
       sub: c.phone + " · с нами с " + new Date(c.date_joined).toLocaleDateString("ru-RU"),
-      body, actions: [callNow, markCall, book], wide: true,
+      body, actions: [book], wide: true,
     });
     book.onclick = () => { dlg.close(); openWalkIn({ phone: c.phone, name: c.full_name }); };
-    markCall.onclick = async () => {
-      // Звонок без записи — на точку ближайшей записи, иначе на первую свою.
-      if (!state.services) {
-        const data = await guard(() => api.get("/master/service-categories/"));
-        if (!data) return;
-        state.services = data;
-      }
-      const any = card.upcoming[0] || card.past[0];
-      const point = any ? any.service_point : (state.services.points[0] || {}).id;
-      if (!point) { toast("У вас нет доступных точек.", "error"); return; }
-      dlg.close();
-      openCallDialog({
-        client: c.id, client_name: c.full_name, client_phone: c.phone, service_point: point,
-        booking: null, booking_code: null, reason: "other", reason_display: "Звонок клиенту",
-        hint: "Звонок клиенту",
-      });
-    };
-  }
 
-  /* ---------------------------------------------------------- звонки */
-
-  const CALL_BADGE = {
-    on_site: "badge-warn", callback: "badge-info", late: "badge-danger",
-    tomorrow: "badge", off_hours: "badge", no_show: "badge-danger",
-  };
-  const OUTCOMES = [["reached", "Дозвонился"], ["no_answer", "Не дозвонился"], ["callback", "Перезвонить"]];
-
-  async function loadCalls() {
-    const point = $("#f-point").value;
-    const rows = await guard(() => api.get("/master/calls/" + (point ? "?service_point=" + point : "")));
-    if (!rows) return;
-    state.calls = rows;
-    const badge = $("#calls-count");
-    badge.hidden = !rows.length;
-    badge.textContent = String(rows.length);
-    renderCalls();
-  }
-
-  /** Последний звонок одной строкой: итог, время, кто. */
-  function lastCallText(call) {
-    if (!call) return "ещё не звонили";
-    const when = new Date(call.created_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-    return call.outcome_display.toLowerCase() + " в " + when + (call.actor ? " · " + call.actor : "");
-  }
-
-  function renderCalls() {
-    const tbody = $("#calls-rows");
-    if (!tbody) return;
-    tbody.innerHTML = "";
-    if (!state.calls.length) {
-      tbody.append(el("tr", { class: "row-empty" }, [
-        el("td", { colspan: "5" }, [empty("Звонить сейчас некому.", "phone")]),
-      ]));
-      return;
-    }
-    const today = new Date().toLocaleDateString("ru-RU");
-    state.calls.forEach((item) => {
-      const [date, time] = item.local_time.split(" ");
-      tbody.append(el("tr", {}, [
-        el("td", { class: "nowrap", "data-label": "Когда" }, [
-          el("div", { class: "cell-main", text: time }),
-          el("div", { class: "cell-sub mono", text: [date === today ? "" : date.slice(0, 5), item.booking_code].filter(Boolean).join(" · ") }),
-        ]),
-        el("td", { "data-label": "Клиент" }, [
-          clientLink(item.client, item.client_name),
-          el("div", { class: "cell-sub" }, [
-            el("a", { href: "tel:" + item.client_phone, text: item.client_phone }),
-            state.points.length > 1 ? document.createTextNode(" · " + item.service_point_name) : null,
-          ]),
-        ]),
-        el("td", { "data-label": "Зачем" }, [
-          el("span", { class: "badge " + (CALL_BADGE[item.reason] || "badge") }, [el("span", { class: "dot" }), item.reason_display]),
-          el("div", { class: "cell-sub", style: "margin-top:4px", text: item.hint }),
-        ]),
-        el("td", { "data-label": "Последний звонок" }, [
-          el("div", { class: "cell-sub", text: lastCallText(item.last_call) }),
-          item.attempts ? el("div", { class: "cell-sub", text: "не дозвонились: " + item.attempts }) : null,
-        ]),
-        el("td", { class: "num nowrap", "data-label": "" }, [
-          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Отметить звонок",
-            onClick: () => openCallDialog(item) }),
-        ]),
-      ]));
-    });
-  }
-
-  /** Отметка звонка: итог, «перезвонить в …», заметка и журнал по записи. */
-  async function openCallDialog(item) {
-    const journalPath = item.booking
-      ? "/master/bookings/" + item.booking + "/calls/"
-      : "/master/clients/" + item.client + "/calls/";
-    const history = await guard(() => api.get(journalPath));
-    if (!history) return;
-
-    const form = { outcome: null };
-    const outcomes = el("div", { class: "choice-row", role: "group", "aria-label": "Итог звонка" });
-    const when = el("input", { id: "call-when", type: "datetime-local" });
-    const quick = el("div", { class: "choice-row" });
-    const whenField = el("div", { class: "field field-wide", hidden: true }, [
-      el("label", { for: "call-when", text: "Перезвонить в" }), when, quick,
-    ]);
-    const note = el("input", { id: "call-note", maxlength: "500", placeholder: "Например: приедет к 15:30, просит Shell" });
-
-    const pad = (n) => String(n).padStart(2, "0");
-    const toLocalInput = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
-    const point = state.points.find((p) => p.id === item.service_point);
-    const shortcuts = [
-      ["Через 30 минут", () => new Date(Date.now() + 30 * 60000)],
-      ["Через час", () => new Date(Date.now() + 60 * 60000)],
-    ];
-    if (point && point.opens_at) {
-      shortcuts.push(["Завтра к открытию", () => {
-        const d = new Date();
-        d.setDate(d.getDate() + 1);
-        const [h, m] = point.opens_at.split(":");
-        d.setHours(Number(h), Number(m), 0, 0);
-        return d;
-      }]);
-    }
-    shortcuts.forEach(([label, make]) => quick.append(el("button", {
-      class: "btn btn-sm btn-ghost", type: "button", text: label,
-      onClick: () => { when.value = toLocalInput(make()); },
-    })));
-
-    OUTCOMES.forEach(([value, label]) => {
-      const btn = el("button", { class: "btn btn-sm", type: "button", text: label, "aria-pressed": "false" });
-      btn.onclick = () => {
-        form.outcome = value;
-        $$("button", outcomes).forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
-        whenField.hidden = value !== "callback";
-        if (value === "callback" && !when.value) when.value = toLocalInput(new Date(Date.now() + 30 * 60000));
-      };
-      outcomes.append(btn);
-    });
-
-    const journal = history.length
-      ? el("div", { class: "stack-sm" }, history.slice(0, 5).map((call) => el("div", { class: "live-row" }, [
-        el("div", { style: "flex:1;min-width:0" }, [
-          el("div", { class: "cell-main", text: call.outcome_display + (call.callback_at ? " · на " + fmt.dateTime(call.callback_at) : "") }),
-          el("div", { class: "cell-sub", text: [fmt.dateTime(call.created_at), call.actor, call.note].filter(Boolean).join(" · ") }),
-        ]),
-      ])))
-      : el("p", { class: "hint", text: "Звонков по этой записи ещё не было." });
-
-    const body = el("div", { class: "stack" }, [
-      el("p", { class: "hint" }, [
-        // Подсказка бывает вопросом («приедет?») — точку после неё не ставим.
-        document.createTextNode(item.hint + (/[?.!]$/.test(item.hint) ? " " : ". ") + "Позвоните: "),
-        el("a", { href: "tel:" + item.client_phone, text: item.client_phone }),
-      ]),
-      el("div", { class: "field" }, [el("span", { class: "label", text: "Чем закончился звонок" }), outcomes]),
-      el("div", { class: "form-grid" }, [
-        whenField,
-        el("div", { class: "field field-wide" }, [el("label", { for: "call-note", text: "Заметка" }), note]),
-      ]),
-      el("div", { class: "stack-sm" }, [el("span", { class: "label", text: "Журнал звонков" }), journal]),
-    ]);
-    const cancel = el("button", { class: "btn", type: "button", text: "Отмена" });
-    const save = el("button", { class: "btn btn-primary", type: "button", text: "Сохранить" });
-    // Договорились о другом времени или услуге — отмечаем звонок и сразу
-    // правим запись, не ища её в смене.
-    const saveAndEdit = item.booking
-      ? el("button", { class: "btn", type: "button", text: "Сохранить и изменить запись" })
-      : null;
-    const dlg = App.dialog({
-      title: "Звонок · " + (item.client_name || item.client_phone),
-      sub: item.reason_display + (item.booking_code ? " · запись " + item.booking_code : ""),
-      body, actions: [cancel, saveAndEdit, save].filter(Boolean), wide: true,
-    });
-    cancel.onclick = dlg.close;
-    if (saveAndEdit) {
-      saveAndEdit.onclick = async () => {
-        if (await save.onclick()) openEditBooking(item.booking);
-      };
-    }
-    save.onclick = async () => {
-      if (!form.outcome) { toast("Выберите, чем закончился звонок.", "error"); return false; }
-      const payload = { outcome: form.outcome, reason: item.reason, note: note.value.trim() };
-      if (form.outcome === "callback") {
-        if (!when.value) { toast("Когда перезвонить?", "error"); return false; }
-        payload.callback_at = new Date(when.value).toISOString();
-      }
-      if (!item.booking) payload.service_point = item.service_point;
-      save.disabled = true;
-      const ok = await guard(() => api.post(journalPath, payload));
-      save.disabled = false;
-      if (!ok) return false;
-      dlg.close();
-      toast(ok.outcome_display + (ok.callback_at ? " · " + fmt.dateTime(ok.callback_at) : ""), "ok", "Звонок отмечен");
-      await reload();
-      return true;
-    };
   }
 
   /* ---------------------------------------------------------- черновики */
@@ -1707,7 +1594,9 @@
   /* Резервный опрос — только когда канал недоступен. */
   function startPolling() {
     if (state.pollTimer) return;
-    state.pollTimer = setInterval(() => { if (!document.hidden) reload(); }, 20000);
+    state.pollTimer = setInterval(() => {
+      if (!document.hidden) reload();
+    }, 20000);
   }
 
   function stopPolling() {
@@ -1742,10 +1631,30 @@
     $("#btn-add-category").onclick = () => openCategoryForm(null);
     $("#btn-add-service").onclick = () => openServiceForm(null);
     $("#btn-walk-in").onclick = () => openWalkIn();
-    $("#btn-find-client").innerHTML = icon("user", 16);
+    $("#btn-find-client").className="btn btn-sm";
+    $("#btn-find-client").textContent="Найти клиента";
     $("#btn-find-client").onclick = openClientSearch;
+    let peopleRequest=0;
+    async function findPeople(){
+      const raw=$("#people-query").value.trim(), token=++peopleRequest, root=$("#people-results");
+      if(raw.replace(/\D/g,"").length<4){root.replaceChildren(el("p",{class:"hint",text:"Введите хотя бы четыре цифры номера."}));return;}
+      root.replaceChildren(el("p",{class:"hint",text:"Ищем клиента…"}));
+      const rows=await guard(()=>api.get("/master/clients/?phone="+encodeURIComponent(raw)));
+      if(token!==peopleRequest)return;
+      root.replaceChildren();if(!rows)return;
+      if(!rows.length)root.append(el("p",{class:"hint",text:"Клиент не найден."}));
+      for(const row of rows)root.append(el("article",{class:"card dispatch-client"},[
+        el("strong",{text:row.full_name || "Без имени"}),el("span",{text:row.phone}),el("small",{text:row.car || "Автомобиль не указан"}),
+        el("button",{class:"btn",type:"button",text:"Карточка клиента",onClick:()=>openClientCard(row.id)}),
+      ]));
+    }
+    $("#people-find").onclick=findPeople;
+    $("#people-query").onkeydown=event=>{if(event.key==="Enter"){event.preventDefault();findPeople();}};
+    $("#exchange-refresh").onclick=()=>window.WorkshopCalendar.reload();
     $("#s-search").oninput = renderServices;
-    $("#s-inactive").onchange = renderServices;
+    $("#s-state").onchange = renderServices;
+    $("#s-source").onchange = renderServices;
+    $("#s-refresh").onclick = loadServices;
     $("#s-point").onchange = () => {
       state.servicePoint = $("#s-point").value;
       state.categoryId = null;
@@ -1765,15 +1674,30 @@
     $$(".tab[data-tab]").forEach((tab) => {
       tab.onclick = () => openTab(tab.dataset.tab);
     });
+    if (state.servicesTimer) clearInterval(state.servicesTimer);
+    state.servicesTimer = setInterval(() => {
+      if (api.isAuthorized && !document.hidden && $(".tab[data-tab=services][aria-selected=true]")) loadServices();
+    }, 30000);
   }
 
   function openTab(name) {
+    if (name === "finance" && state.me?.role !== "admin") return;
     $$(".tab[data-tab]").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
     $$("[data-panel]").forEach((panel) => { panel.hidden = panel.dataset.panel !== name; });
     if (name === "services") loadServices();
-    if (name === "calls") renderCalls();
+    if (name === "exchange") window.WorkshopCalendar?.reload();
+    if (name === "settings") window.WorkshopCalendar?.settings();
+    if (name === "shift") window.WorkshopCalendar?.reload();
+    if (name === "finance") window.Finance?.open(api, state.points);
   }
 
+  function scheduleTime(value, zone) {
+    return new Intl.DateTimeFormat("ru-RU", { timeZone: zone, hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+  }
+  function localInput(value, zone) {
+    const parts = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value));
+    return parts.replace(" ", "T");
+  }
   async function init(options) {
     state.role = (options && options.role) || "master";
     state.onReady = options && options.onReady;

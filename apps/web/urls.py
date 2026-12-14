@@ -7,7 +7,10 @@ from apps.web.views import (
     InviteView,
     LandingView,
     MasterView,
+    PhoneConsentView,
     PrivacyView,
+    ReviewDemoView,
+    TermsView,
     android_assetlinks,
     app_manifest,
     app_service_worker,
@@ -16,6 +19,9 @@ from apps.web.views import (
 app_name = "web"
 
 urlpatterns = [
+    path("consent/phone/", PhoneConsentView.as_view(), name="phone-consent"),
+    path("demo/", ReviewDemoView.as_view(), name="review-demo"),
+    path("terms/", TermsView.as_view(), name="terms"),
     path("privacy/", PrivacyView.as_view(), name="privacy"),
     path("delete-account/", DeleteAccountPageView.as_view(), name="delete-account"),
     path("", LandingView.as_view(), name="landing"),

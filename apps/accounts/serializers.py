@@ -18,6 +18,22 @@ class AccountDeletionResponseSerializer(serializers.Serializer):
 
 
 class OtpRequestSerializer(serializers.Serializer):
+    phone_consent = serializers.BooleanField(required=True)
+    consent_version = serializers.CharField(max_length=32)
+
+    def validate_phone_consent(self, value):
+        if not value:
+            raise serializers.ValidationError("Необходимо согласие на обработку номера телефона.")
+        return value
+
+    def validate_consent_version(self, value):
+        from apps.accounts.consent import PHONE_CONSENT_VERSION
+        if value != PHONE_CONSENT_VERSION:
+            raise serializers.ValidationError(
+                "Обновите страницу и ознакомьтесь с актуальным согласием."
+            )
+        return value
+
     phone = serializers.CharField(max_length=20, help_text="+7 900 123-45-67")
     channel = serializers.ChoiceField(
         choices=["call", "sms"], required=False, allow_null=True, default=None,

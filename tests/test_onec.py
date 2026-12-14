@@ -314,7 +314,7 @@ def test_posted_order_puts_booking_in_progress(onec, booking):
 
 def test_unposted_order_changes_nothing(onec, booking):
     exported(onec, booking)
-    assert changes(onec, booking, order=order(posted=False))["applied"] == []
+    assert changes(onec, booking, order=order(posted=False, state="Заявка"))["applied"] == []
     booking.refresh_from_db()
     assert booking.status == BookingStatus.PENDING
 

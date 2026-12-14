@@ -42,7 +42,7 @@
     <rect x="44" y="202" width="212" height="58" rx="14" class="mk-card"/>
     <circle cx="70" cy="231" r="13" class="mk-dot-accent"/>
     <path d="M70 224.5c-2.6 3.4-4.2 5.8-4.2 7.6a4.2 4.2 0 0 0 8.4 0c0-1.8-1.6-4.2-4.2-7.6z" class="mk-icon"/>
-    <text x="92" y="227" class="mk-card-title">{% if category %}{{ category.name|truncatechars:18 }}{% else %}Услуга автосервиса{% endif %}</text>
+    <text x="92" y="227" class="mk-card-title">{% if category and booking.FLAT_SERVICES %}{{ category.public_services.0.name|truncatechars:18 }}{% elif category %}{{ category.name|truncatechars:18 }}{% else %}Услуга автосервиса{% endif %}</text>
     <text x="92" y="245" class="mk-card-sub">Поможем с выбором</text>
     <path d="M226 231l5 5 9-10" class="mk-check"/>
 

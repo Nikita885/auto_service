@@ -44,6 +44,13 @@ class ServiceSerializer(serializers.ModelSerializer):
         fields = ("id", "name", "description")
 
 
+class BookingServiceSerializer(ServiceSerializer):
+    featured = serializers.BooleanField(source="booking_choice.is_featured", read_only=True)
+
+    class Meta(ServiceSerializer.Meta):
+        fields = (*ServiceSerializer.Meta.fields, "featured")
+
+
 class ServiceCategorySerializer(serializers.ModelSerializer):
     """Категория точки со списком доступных услуг.
 

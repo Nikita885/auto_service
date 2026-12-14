@@ -18,8 +18,9 @@ export const freshChat = (pointId) => ({ pointId, chat: null, turns: [], left: n
 
 /** Что предложено — одной карточкой с кнопкой «Выбрать». */
 function Suggestion({ s, busy, onApply, callbackText }) {
-  const title = s.service ? s.service.name : s.on_site ? "Мастер подберёт на месте" : s.category.name;
-  const meta = s.service ? s.category.name : s.on_site ? callbackText : "Выберите услугу в этой категории";
+  if (s.on_site) return html`<p class="hint">${callbackText}.</p>`;
+  const title = s.service ? s.service.name : s.category.name;
+  const meta = s.service ? s.category.name : "Выберите услугу в этой категории";
   return html`<button class="choice" type="button" disabled=${busy} onClick=${() => onApply(s)}>
     <span class="choice-body">
       <span class="choice-title">${title}</span>
@@ -85,11 +86,6 @@ export function AssistantChat({ pointId, state, setState, busy, onApply, onBack,
     }
   }
 
-  // «Мастер подберёт на месте» — в последней предложенной категории, где так можно.
-  const last = [...chat.turns].reverse().find((t) => t.suggestion);
-  const onSite = last && last.suggestion.category.allow_on_site
-    ? { category: last.suggestion.category, service: null, on_site: true }
-    : null;
 
   return html`<section class="stack">
     <h3 class="step-title">Подскажем, что выбрать</h3>
@@ -110,7 +106,6 @@ export function AssistantChat({ pointId, state, setState, busy, onApply, onBack,
           <p class="muted">${callbackText}.</p>
           <div class="chat-actions">
             ${chat.phone && html`<a class="btn" href=${"tel:" + chat.phone.replace(/[^\d+]/g, "")}>Позвонить</a>`}
-            ${onSite && html`<button class="btn btn-primary" type="button" disabled=${busy} onClick=${() => onApply(onSite)}>Мастер подберёт на месте</button>`}
           </div>
         </div>`
       : html`<form class="chat-form" onSubmit=${send}>

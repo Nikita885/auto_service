@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from django.db import IntegrityError, transaction
+from django.db.models import Prefetch
 
 from apps.catalog.models import Service, ServiceCategory, ServicePoint
 from apps.common.exceptions import (
@@ -28,6 +29,7 @@ CATEGORY_FIELDS = ("name", "sort_order", "is_active", "allow_on_site", "journal_
 SERVICE_FIELDS = (
     "name", "description", "price", "material_price",
     "is_limited", "quantity", "is_active", "sort_order",
+    "duration_minutes", "buffer_minutes", "online_bookable",
 )
 
 
@@ -84,7 +86,9 @@ def catalog_for(staff) -> list[ServiceCategory]:
     return list(
         ServiceCategory.objects.filter(service_point__in=points)
         .select_related("service_point")
-        .prefetch_related("services")
+        .prefetch_related(Prefetch("services", queryset=Service.objects.select_related(
+            "onec_source", "booking_choice", "category__service_point",
+        ).order_by("sort_order", "name")))
         .order_by("service_point__name", "sort_order", "name")
     )
 
@@ -106,6 +110,11 @@ def create_category(staff, *, service_point, **fields) -> ServiceCategory:
 @transaction.atomic
 def update_category(staff, category_id, **fields) -> ServiceCategory:
     category = get_category(staff, category_id, lock=True)
+    if ("name" in fields and fields["name"] != category.name
+            and category.services.filter(onec_source__isnull=False).exists()):
+        raise ValidationError(
+            "Категория синхронизированных услуг управляется обменом", code="onec_category",
+        )
     changed = [key for key in fields if key in CATEGORY_FIELDS]
     for key in changed:
         setattr(category, key, fields[key])
@@ -157,6 +166,17 @@ def update_service(staff, service_id, **fields) -> Service:
     приход.
     """
     service = get_service(staff, service_id, lock=True)
+    if "price" in fields and "material_price" not in fields:
+        # Единая цена на сайте; детализация старых чеков остаётся историей.
+        fields["material_price"] = min(service.material_price, fields["price"])
+    if service.onec_source_id:
+        source = service.onec_source
+        if "name" in fields and fields["name"] != service.name:
+            raise ValidationError("Название услуги меняется в 1С", code="onec_service_name")
+        if fields.get("is_active") and (
+            source.deleted or source.is_group or source.suppressed or not source.available
+        ):
+            raise ValidationError("Услуга недоступна в 1С", code="onec_service_deleted")
     changed = [key for key in fields if key in SERVICE_FIELDS]
     for key in changed:
         setattr(service, key, fields[key])
