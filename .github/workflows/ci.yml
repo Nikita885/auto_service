@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     services:
@@ -68,7 +68,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          pytest -rf 2>&1 | tee pytest.log
+          pytest -n 2 -rf 2>&1 | tee pytest.log
 
       - name: Аудит зависимостей
         run: pip install pip-audit && pip-audit
@@ -78,8 +78,15 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Браузерные зависимости
-        run: npm ci && npx playwright install --with-deps chromium
+      - name: Установка Playwright из package-lock.json
+        timeout-minutes: 3
+        run: npm ci --fetch-retries=2 --fetch-timeout=30000
+
+      - name: Проверка Chrome в образе Ubuntu
+        run: |
+          chrome="$(command -v google-chrome)"
+          "$chrome" --version
+          echo "PW_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
 
       - name: Интерфейс и восстановление сессии
         shell: bash
@@ -96,9 +103,10 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid"' EXIT
           for attempt in {1..30}; do
-            if curl -fsS http://127.0.0.1:8765/app/ > /dev/null; then break; fi
+            if curl -fsS --max-time 3 http://127.0.0.1:8765/app/ > /dev/null; then break; fi
             sleep 1
           done
+          curl -fsS --max-time 3 http://127.0.0.1:8765/app/ > /dev/null
           npm run test:ui
 
       - uses: actions/upload-artifact@v4
