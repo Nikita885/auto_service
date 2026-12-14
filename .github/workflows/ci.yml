@@ -87,6 +87,8 @@ jobs:
           DJANGO_SETTINGS_MODULE: config.settings.ui_test
           UI_BASE_URL: http://127.0.0.1:8765
         run: |
+          python deploy/render-master-preview.py
+          export MASTER_PREVIEW_HTML="$PWD/test-results/master-workshop-preview.html"
           python manage.py migrate --noinput
           python manage.py runserver 127.0.0.1:8765 --noreload > ui-server.log 2>&1 &
           server_pid=$!
