@@ -14,7 +14,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def rehearsal(monkeypatch, booking):
-    path = Path(__file__).resolve().parents[1] / "output/send-test-booking-20261129.py"
+    path = Path(__file__).resolve().parents[1] / "deploy/send-test-booking.py"
     spec = importlib.util.spec_from_file_location("test_booking_sender", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
