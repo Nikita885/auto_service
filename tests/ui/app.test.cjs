@@ -20,6 +20,9 @@ test("mobile layouts, garage and booking flow", { skip: !base, timeout: 90000 },
       await t.test(`${width}px`, async () => {
         const context = await browser.newContext({ viewport: { width, height: 844 }, serviceWorkers: "block" });
         const page = await context.newPage();
+        // Cover the inclusive one-hour cutoff and a visit outside it.
+        const leadMinutes = width === 320 ? 60 : width === 390 ? 45 : 90;
+        await page.clock.setFixedTime(new Date(Date.parse(slot.start_at) - leadMinutes * 60000));
         const errors = [];
         page.on("pageerror", e => errors.push(e.message));
         await page.addInitScript(() => { localStorage.setItem("client.access", "ui-test"); localStorage.setItem("client.refresh", "ui-test"); });
@@ -84,6 +87,10 @@ test("mobile layouts, garage and booking flow", { skip: !base, timeout: 90000 },
         assert.doesNotMatch(await page.locator(".wizard").innerText(), /всё занято/);
         await page.getByRole("button", { name: "Повторить", exact: true }).click();
         await page.getByRole("button", { name: "12:30", exact: true }).click();
+        await page.locator('.slot-btn[aria-pressed=true]').waitFor();
+        const warning = page.getByText(/Если планы изменятся, позвоните в сервис/);
+        if (leadMinutes <= 60) await warning.waitFor();
+        else assert.equal(await warning.count(), 0);
         await page.screenshot({ path: `test-results/time-${width}.png` });
         await page.getByRole("button", { name: /Проверить запись/ }).click();
         await page.getByRole("button", { name: "Подтвердить запись", exact: true }).waitFor();

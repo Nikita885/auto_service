@@ -459,6 +459,7 @@ export function SlotPicker({ pointId, zone, pointName, busy, actionLabel, onPick
     [path, day]);
   const slots = times.data?.day === day && times.data?.path === path ? times.data.slots : null;
   const selected = slots?.some(slot => sameMoment(picked, slot.start_at)) ? picked : null;
+  const insideDeadline = selected && Date.parse(selected) - Date.now() <= CONFIG.cancelDeadline * 60000;
 
   if (calendar.error) return html`<${LoadError} error=${calendar.error} onRetry=${calendar.reload} />`;
 
@@ -498,7 +499,9 @@ export function SlotPicker({ pointId, zone, pointName, busy, actionLabel, onPick
             </div>
           </div>`;
         })}
-    <p class="hint">Время — по адресу «${pointName}».</p>
+    <p class="hint" role="status">Время — по адресу «${pointName}».
+      ${insideDeadline && html`<strong>Отменить или перенести этот визит в приложении уже нельзя. Если планы изменятся, позвоните в сервис.</strong>`}
+    </p>
     <div class="sticky-actions">
       <button class="btn btn-primary btn-lg" type="button" disabled=${!selected || busy || times.loading || times.error}
         onClick=${() => onPick(selected)}>

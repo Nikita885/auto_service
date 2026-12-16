@@ -65,6 +65,7 @@ jobs:
         run: python manage.py makemigrations --check --dry-run
 
       - name: Тесты
+        id: pytest
         shell: bash
         run: |
           set -o pipefail
@@ -116,19 +117,12 @@ jobs:
           path: |
             test-results/
 
-      # Лог шага виден только тем, кто вошёл в GitHub. Имена упавших тестов
-      # выносим в аннотации — их видно на странице запуска и через API без
-      # входа, и причину падения можно понять, не открывая лог.
+      # Only annotate failed pytest nodes, never raw exception text or UI failures.
       - name: Упавшие тесты — в аннотации
-        if: failure()
+        if: failure() && steps.pytest.outcome == 'failure'
         shell: bash
         run: |
-          grep -E "^(FAILED|ERROR) " pytest.log | head -20 | while read -r line; do
-            echo "::error title=pytest::${line}"
-          done
-          grep -E "^E  " pytest.log | head -20 | while read -r line; do
-            echo "::error title=pytest detail::${line}"
-          done
+          awk '/^(FAILED|ERROR) / && n++ < 20 { sub(/\[.*/, "", $2); print "::error title=pytest::" $1, $2 }' pytest.log
 
   android:
     runs-on: ubuntu-24.04

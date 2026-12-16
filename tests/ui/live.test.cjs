@@ -52,8 +52,16 @@ test("Django + PostgreSQL: consent, OTP, session recovery and staff roles", {
     await page.locator(".done-head").waitFor();
     await page.getByRole("button", { name: "Готово", exact: true }).click();
     await page.getByRole("button", { name: "Перенести", exact: true }).click();
+    // The first free slot today may already be inside the cancellation cutoff.
+    // Pick a different future day and verify the actual decision of the API.
+    await page.locator(".days .day").nth(2).click();
+    await page.locator(".days .day").nth(2).and(page.locator('[aria-pressed=true]')).waitFor();
     await page.locator('.slot-btn[aria-pressed=false]').first().click();
+    const rescheduled = page.waitForResponse(r => r.url().endsWith("/reschedule/"));
     await page.locator(".sticky-actions button").filter({ hasText: /Перенести/ }).click();
+    const moved = await rescheduled;
+    assert.equal(moved.status(), 200);
+    assert.equal((await moved.json()).can_cancel, true);
     await page.getByText("Запись перенесена", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Управление записью" }).click();
     await page.getByRole("button", { name: /Отменить запись/ }).click();
